@@ -1,6 +1,6 @@
 #include "../src/benchmark/BenchmarkReporter.h"
 
-#include <cassert>
+#include "TestCheck.h"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -46,18 +46,18 @@ void test_header_and_single_record() {
     const auto lines = read_lines(path);
     std::filesystem::remove(path);
 
-    assert(lines.size() == 2);
-    assert(lines[0] ==
+    CHECK(lines.size() == 2);
+    CHECK(lines[0] ==
            "DatasetSize,Index,Dataset,Operation,OperationCount,"
            "TotalNanoseconds,AverageNanoseconds");
-    assert(lines[1] == "32,PGMIndex,Random,BulkLoad,32,640,20");
+    CHECK(lines[1] == "32,PGMIndex,Random,BulkLoad,32,640,20");
     std::stringstream fields(lines[1]);
     std::string field;
     std::size_t field_count = 0;
     while (std::getline(fields, field, ',')) {
         ++field_count;
     }
-    assert(field_count == 7);
+    CHECK(field_count == 7);
 }
 
 void test_multiple_records() {
@@ -71,9 +71,9 @@ void test_multiple_records() {
     const auto lines = read_lines(path);
     std::filesystem::remove(path);
 
-    assert(lines.size() == 3);
-    assert(lines[1] == "10,HashIndex,Sequential,Insert,10,100,10");
-    assert(lines[2] == "10,BPlusTree,Sequential,Delete,10,200,20");
+    CHECK(lines.size() == 3);
+    CHECK(lines[1] == "10,HashIndex,Sequential,Insert,10,100,10");
+    CHECK(lines[2] == "10,BPlusTree,Sequential,Delete,10,200,20");
 }
 
 void test_empty_records_write_header_only() {
@@ -84,8 +84,8 @@ void test_empty_records_write_header_only() {
     const auto lines = read_lines(path);
     std::filesystem::remove(path);
 
-    assert(lines.size() == 1);
-    assert(lines[0] ==
+    CHECK(lines.size() == 1);
+    CHECK(lines[0] ==
            "DatasetSize,Index,Dataset,Operation,OperationCount,"
            "TotalNanoseconds,AverageNanoseconds");
 }

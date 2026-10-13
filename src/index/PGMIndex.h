@@ -3,6 +3,7 @@
 #include "Index.h"
 
 #include <cstddef>
+#include <functional>
 #include <vector>
 
 class PGMIndex final : public Index {
@@ -33,11 +34,17 @@ public:
 
     void bulk_load(const std::vector<Entry>& entries);
 
+    // Migration-only construction from strictly increasing, unique keys.
+    // Cancellation may leave the private candidate dirty; it must be discarded.
+    bool bulk_load_sorted(const std::vector<Entry>& entries,
+                          const std::function<bool()>& stop_requested);
+    bool prepare_for_reads(const std::function<bool()>& stop_requested);
+
     void load_sorted_entries_for_testing(const std::vector<Entry>& entries);
     std::size_t model_rebuild_count_for_testing() const;
 
 private:
-    void rebuild_model() const;
+    bool rebuild_model(const std::function<bool()>& stop_requested = {}) const;
 
     std::size_t error_bound_;
     std::vector<Entry> entries_;

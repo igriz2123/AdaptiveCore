@@ -14,6 +14,41 @@ add_executable(AdaptiveCore
 
 enable_testing()
 
+find_package(Threads REQUIRED)
+add_library(AdaptiveCoreOnline STATIC
+    src/migration/OnlineAdaptiveIndex.cpp
+    src/index/BPlusTree.cpp
+    src/index/PGMIndex.cpp
+)
+target_link_libraries(AdaptiveCoreOnline PUBLIC Threads::Threads)
+
+add_executable(IndexContractTests
+    tests/IndexContractTests.cpp
+    src/index/HashIndex.cpp
+    src/adaptive/AdaptiveIndex.cpp
+    src/adaptive/AdaptivePolicy.cpp
+    src/adaptive/WorkloadAnalyzer.cpp
+)
+target_link_libraries(IndexContractTests PRIVATE AdaptiveCoreOnline)
+add_test(NAME IndexContractTests COMMAND IndexContractTests)
+
+add_executable(OnlineMigrationTests tests/OnlineMigrationTests.cpp)
+target_link_libraries(OnlineMigrationTests PRIVATE AdaptiveCoreOnline)
+add_test(NAME OnlineMigrationTests COMMAND OnlineMigrationTests)
+
+add_executable(AdaptiveCoreOnlineDemo src/benchmark/OnlineMigrationMain.cpp)
+target_link_libraries(AdaptiveCoreOnlineDemo PRIVATE AdaptiveCoreOnline)
+
+add_executable(TestCheckTests tests/TestCheckTests.cpp)
+# Exercise our checks with NDEBUG even in Debug builds.
+target_compile_definitions(TestCheckTests PRIVATE NDEBUG)
+add_test(NAME TestCheckTests COMMAND TestCheckTests)
+add_test(NAME TestCheckFailureTests
+    COMMAND ${CMAKE_COMMAND}
+        "-DTEST_EXECUTABLE=$<TARGET_FILE:TestCheckTests>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/VerifyCheckFailure.cmake"
+)
+
 add_executable(AdaptiveCoreTests
     tests/IndexTests.cpp
     src/index/BPlusTree.cpp

@@ -1,6 +1,6 @@
 #include "../src/index/PGMIndex.h"
 
-#include <cassert>
+#include "TestCheck.h"
 #include <cmath>
 #include <vector>
 
@@ -8,46 +8,46 @@ void test_pgm_index_construction() {
     PGMIndex default_index;
     PGMIndex configured_index(8);
 
-    assert(default_index.error_bound() == 32);
-    assert(configured_index.error_bound() == 8);
-    assert(default_index.size() == 0);
-    assert(configured_index.size() == 0);
-    assert(default_index.segments().empty());
+    CHECK(default_index.error_bound() == 32);
+    CHECK(configured_index.error_bound() == 8);
+    CHECK(default_index.size() == 0);
+    CHECK(configured_index.size() == 0);
+    CHECK(default_index.segments().empty());
 }
 
 void test_piecewise_linear_segment_structure() {
     const PGMIndex::PiecewiseLinearSegment segment{
         10, 100, 0.5, -5.0, 4, 20};
 
-    assert(segment.first_key == 10);
-    assert(segment.last_key == 100);
-    assert(segment.slope == 0.5);
-    assert(segment.intercept == -5.0);
-    assert(segment.starting_position == 4);
-    assert(segment.ending_position == 20);
+    CHECK(segment.first_key == 10);
+    CHECK(segment.last_key == 100);
+    CHECK(segment.slope == 0.5);
+    CHECK(segment.intercept == -5.0);
+    CHECK(segment.starting_position == 4);
+    CHECK(segment.ending_position == 20);
 }
 
 void test_empty_model() {
     PGMIndex index(0);
     index.load_sorted_entries_for_testing({});
 
-    assert(index.size() == 0);
-    assert(index.segments().empty());
+    CHECK(index.size() == 0);
+    CHECK(index.segments().empty());
 }
 
 void test_single_entry_model() {
     PGMIndex index(0);
     index.load_sorted_entries_for_testing({{42, "answer"}});
 
-    assert(index.size() == 1);
-    assert(index.segments().size() == 1);
+    CHECK(index.size() == 1);
+    CHECK(index.segments().size() == 1);
     const auto& segment = index.segments().front();
-    assert(segment.first_key == 42);
-    assert(segment.last_key == 42);
-    assert(segment.slope == 0.0);
-    assert(segment.intercept == 0.0);
-    assert(segment.starting_position == 0);
-    assert(segment.ending_position == 0);
+    CHECK(segment.first_key == 42);
+    CHECK(segment.last_key == 42);
+    CHECK(segment.slope == 0.0);
+    CHECK(segment.intercept == 0.0);
+    CHECK(segment.starting_position == 0);
+    CHECK(segment.ending_position == 0);
 }
 
 void test_sequential_model_metadata() {
@@ -55,15 +55,15 @@ void test_sequential_model_metadata() {
     index.load_sorted_entries_for_testing(
         {{30, "thirty"}, {10, "ten"}, {20, "twenty"}});
 
-    assert(index.size() == 3);
-    assert(index.segments().size() == 1);
+    CHECK(index.size() == 3);
+    CHECK(index.segments().size() == 1);
     const auto& segment = index.segments().front();
-    assert(segment.first_key == 10);
-    assert(segment.last_key == 30);
-    assert(std::abs(segment.slope - 0.1) < 1e-12);
-    assert(std::abs(segment.intercept + 1.0) < 1e-12);
-    assert(segment.starting_position == 0);
-    assert(segment.ending_position == 2);
+    CHECK(segment.first_key == 10);
+    CHECK(segment.last_key == 30);
+    CHECK(std::abs(segment.slope - 0.1) < 1e-12);
+    CHECK(std::abs(segment.intercept + 1.0) < 1e-12);
+    CHECK(segment.starting_position == 0);
+    CHECK(segment.ending_position == 2);
 }
 
 void test_non_uniform_keys_create_multiple_segments() {
@@ -71,15 +71,15 @@ void test_non_uniform_keys_create_multiple_segments() {
     index.load_sorted_entries_for_testing(
         {{0, "zero"}, {1, "one"}, {10, "ten"}});
 
-    assert(index.segments().size() == 2);
-    assert(index.segments()[0].first_key == 0);
-    assert(index.segments()[0].last_key == 1);
-    assert(index.segments()[0].starting_position == 0);
-    assert(index.segments()[0].ending_position == 1);
-    assert(index.segments()[1].first_key == 10);
-    assert(index.segments()[1].last_key == 10);
-    assert(index.segments()[1].starting_position == 2);
-    assert(index.segments()[1].ending_position == 2);
+    CHECK(index.segments().size() == 2);
+    CHECK(index.segments()[0].first_key == 0);
+    CHECK(index.segments()[0].last_key == 1);
+    CHECK(index.segments()[0].starting_position == 0);
+    CHECK(index.segments()[0].ending_position == 1);
+    CHECK(index.segments()[1].first_key == 10);
+    CHECK(index.segments()[1].last_key == 10);
+    CHECK(index.segments()[1].starting_position == 2);
+    CHECK(index.segments()[1].ending_position == 2);
 }
 
 void test_predictions_stay_within_error_bound() {
@@ -95,12 +95,12 @@ void test_predictions_stay_within_error_bound() {
             const double prediction =
                 segment.slope * static_cast<double>(keys[position]) +
                 segment.intercept;
-            assert(std::abs(prediction - static_cast<double>(position)) <=
+            CHECK(std::abs(prediction - static_cast<double>(position)) <=
                    static_cast<double>(error_bound));
         }
     }
 
-    assert(index.segments().size() > 1);
+    CHECK(index.segments().size() > 1);
 }
 
 void test_duplicate_keys_are_removed() {
@@ -108,18 +108,18 @@ void test_duplicate_keys_are_removed() {
     index.load_sorted_entries_for_testing(
         {{20, "old"}, {10, "ten"}, {20, "new"}});
 
-    assert(index.size() == 2);
-    assert(index.segments().size() == 1);
+    CHECK(index.size() == 2);
+    CHECK(index.segments().size() == 1);
 }
 
 void test_empty_and_single_entry_search() {
     PGMIndex empty_index;
-    assert(!empty_index.find(10).has_value());
+    CHECK(!empty_index.find(10).has_value());
 
     PGMIndex single_entry_index(0);
     single_entry_index.load_sorted_entries_for_testing({{42, "answer"}});
-    assert(single_entry_index.find(42).value() == "answer");
-    assert(!single_entry_index.find(41).has_value());
+    CHECK(single_entry_index.find(42).value() == "answer");
+    CHECK(!single_entry_index.find(41).has_value());
 }
 
 void test_boundary_and_missing_key_searches() {
@@ -127,12 +127,12 @@ void test_boundary_and_missing_key_searches() {
     index.load_sorted_entries_for_testing(
         {{10, "ten"}, {20, "twenty"}, {35, "thirty-five"}, {50, "fifty"}});
 
-    assert(index.find(10).value() == "ten");
-    assert(index.find(50).value() == "fifty");
-    assert(index.find(35).value() == "thirty-five");
-    assert(!index.find(9).has_value());
-    assert(!index.find(51).has_value());
-    assert(!index.find(30).has_value());
+    CHECK(index.find(10).value() == "ten");
+    CHECK(index.find(50).value() == "fifty");
+    CHECK(index.find(35).value() == "thirty-five");
+    CHECK(!index.find(9).has_value());
+    CHECK(!index.find(51).has_value());
+    CHECK(!index.find(30).has_value());
 }
 
 void test_search_across_multiple_segments() {
@@ -141,16 +141,16 @@ void test_search_across_multiple_segments() {
         {{0, "zero"}, {1, "one"}, {2, "two"}, {100, "one hundred"},
          {101, "one hundred one"}, {102, "one hundred two"}});
 
-    assert(index.segments().size() == 2);
+    CHECK(index.segments().size() == 2);
     for (const auto& entry : std::vector<Index::Entry>{{0, "zero"},
                                                         {1, "one"},
                                                         {2, "two"},
                                                         {100, "one hundred"},
                                                         {101, "one hundred one"},
                                                         {102, "one hundred two"}}) {
-        assert(index.find(entry.first).value() == entry.second);
+        CHECK(index.find(entry.first).value() == entry.second);
     }
-    assert(!index.find(50).has_value());
+    CHECK(!index.find(50).has_value());
 }
 
 void test_bounded_error_correction() {
@@ -158,37 +158,37 @@ void test_bounded_error_correction() {
     index.load_sorted_entries_for_testing(
         {{0, "zero"}, {10, "ten"}, {11, "eleven"}, {12, "twelve"}});
 
-    assert(index.find(10).value() == "ten");
-    assert(index.find(11).value() == "eleven");
-    assert(index.find(12).value() == "twelve");
-    assert(!index.find(9).has_value());
+    CHECK(index.find(10).value() == "ten");
+    CHECK(index.find(11).value() == "eleven");
+    CHECK(index.find(12).value() == "twelve");
+    CHECK(!index.find(9).has_value());
 }
 
 void test_insert_keeps_entries_sorted_and_rebuilds_model() {
     PGMIndex index(0);
 
     index.insert(30, "thirty");
-    assert(index.size() == 1);
-    assert(index.model_rebuild_count_for_testing() == 0);
-    assert(index.find(30).value() == "thirty");
-    assert(index.model_rebuild_count_for_testing() == 1);
-    assert(index.segments().front().first_key == 30);
+    CHECK(index.size() == 1);
+    CHECK(index.model_rebuild_count_for_testing() == 0);
+    CHECK(index.find(30).value() == "thirty");
+    CHECK(index.model_rebuild_count_for_testing() == 1);
+    CHECK(index.segments().front().first_key == 30);
 
     index.insert(10, "ten");
     index.insert(20, "twenty");
     index.insert(25, "twenty-five");
 
-    assert(index.size() == 4);
-    assert(index.model_rebuild_count_for_testing() == 1);
-    assert(index.find(10).value() == "ten");
-    assert(index.model_rebuild_count_for_testing() == 2);
-    assert(index.find(20).value() == "twenty");
-    assert(index.find(25).value() == "twenty-five");
-    assert(index.find(30).value() == "thirty");
-    assert(index.segments().front().first_key == 10);
-    assert(index.segments().back().last_key == 30);
-    assert(index.segments().front().starting_position == 0);
-    assert(index.segments().back().ending_position == 3);
+    CHECK(index.size() == 4);
+    CHECK(index.model_rebuild_count_for_testing() == 1);
+    CHECK(index.find(10).value() == "ten");
+    CHECK(index.model_rebuild_count_for_testing() == 2);
+    CHECK(index.find(20).value() == "twenty");
+    CHECK(index.find(25).value() == "twenty-five");
+    CHECK(index.find(30).value() == "thirty");
+    CHECK(index.segments().front().first_key == 10);
+    CHECK(index.segments().back().last_key == 30);
+    CHECK(index.segments().front().starting_position == 0);
+    CHECK(index.segments().back().ending_position == 3);
 }
 
 void test_insert_updates_without_increasing_size() {
@@ -197,17 +197,17 @@ void test_insert_updates_without_increasing_size() {
     index.insert(10, "ten");
     index.insert(30, "thirty");
 
-    assert(index.model_rebuild_count_for_testing() == 0);
-    assert(index.find(20).value() == "twenty");
-    assert(index.model_rebuild_count_for_testing() == 1);
+    CHECK(index.model_rebuild_count_for_testing() == 0);
+    CHECK(index.find(20).value() == "old");
+    CHECK(index.model_rebuild_count_for_testing() == 1);
     index.insert(20, "updated");
 
-    assert(index.size() == 3);
-    assert(index.model_rebuild_count_for_testing() == 1);
-    assert(index.find(20).value() == "updated");
-    assert(index.find(10).value() == "ten");
-    assert(index.find(30).value() == "thirty");
-    assert(index.model_rebuild_count_for_testing() == 2);
+    CHECK(index.size() == 3);
+    CHECK(index.model_rebuild_count_for_testing() == 1);
+    CHECK(index.find(20).value() == "updated");
+    CHECK(index.find(10).value() == "ten");
+    CHECK(index.find(30).value() == "thirty");
+    CHECK(index.model_rebuild_count_for_testing() == 2);
 }
 
 void test_insert_rebuilds_multiple_segments() {
@@ -217,31 +217,34 @@ void test_insert_rebuilds_multiple_segments() {
     index.insert(2, "two");
     index.insert(100, "one hundred");
 
-    assert(index.size() == 4);
-    assert(index.segments().size() == 2);
+    CHECK(index.size() == 4);
+    CHECK(index.model_rebuild_count_for_testing() == 0);
+    CHECK(index.segments().empty());
     for (const auto& entry : std::vector<Index::Entry>{{0, "zero"},
                                                         {1, "one"},
                                                         {2, "two"},
                                                         {100, "one hundred"}}) {
-        assert(index.find(entry.first).value() == entry.second);
+        CHECK(index.find(entry.first).value() == entry.second);
     }
+    CHECK(index.model_rebuild_count_for_testing() == 1);
+    CHECK(index.segments().size() == 2);
 }
 
 void test_erase_empty_and_missing_key() {
     PGMIndex empty_index;
-    assert(!empty_index.erase(10));
-    assert(empty_index.size() == 0);
-    assert(empty_index.segments().empty());
+    CHECK(!empty_index.erase(10));
+    CHECK(empty_index.size() == 0);
+    CHECK(empty_index.segments().empty());
 
     PGMIndex index(0);
     index.insert(10, "ten");
     index.insert(20, "twenty");
-    assert(index.model_rebuild_count_for_testing() == 0);
-    assert(!index.erase(15));
-    assert(index.size() == 2);
-    assert(index.model_rebuild_count_for_testing() == 0);
-    assert(index.find(10).value() == "ten");
-    assert(index.find(20).value() == "twenty");
+    CHECK(index.model_rebuild_count_for_testing() == 0);
+    CHECK(!index.erase(15));
+    CHECK(index.size() == 2);
+    CHECK(index.model_rebuild_count_for_testing() == 0);
+    CHECK(index.find(10).value() == "ten");
+    CHECK(index.find(20).value() == "twenty");
 }
 
 void test_erase_boundaries_and_middle() {
@@ -251,26 +254,26 @@ void test_erase_boundaries_and_middle() {
     index.insert(30, "thirty");
     index.insert(40, "forty");
 
-    assert(index.model_rebuild_count_for_testing() == 0);
-    assert(index.erase(10));
-    assert(index.size() == 3);
-    assert(index.model_rebuild_count_for_testing() == 0);
-    assert(!index.find(10).has_value());
-    assert(index.model_rebuild_count_for_testing() == 1);
-    assert(index.find(20).value() == "twenty");
+    CHECK(index.model_rebuild_count_for_testing() == 0);
+    CHECK(index.erase(10));
+    CHECK(index.size() == 3);
+    CHECK(index.model_rebuild_count_for_testing() == 0);
+    CHECK(!index.find(10).has_value());
+    CHECK(index.model_rebuild_count_for_testing() == 1);
+    CHECK(index.find(20).value() == "twenty");
 
-    assert(index.erase(30));
-    assert(index.size() == 2);
-    assert(index.model_rebuild_count_for_testing() == 1);
-    assert(!index.find(30).has_value());
-    assert(index.model_rebuild_count_for_testing() == 2);
-    assert(index.find(20).value() == "twenty");
-    assert(index.find(40).value() == "forty");
+    CHECK(index.erase(30));
+    CHECK(index.size() == 2);
+    CHECK(index.model_rebuild_count_for_testing() == 1);
+    CHECK(!index.find(30).has_value());
+    CHECK(index.model_rebuild_count_for_testing() == 2);
+    CHECK(index.find(20).value() == "twenty");
+    CHECK(index.find(40).value() == "forty");
 
-    assert(index.erase(40));
-    assert(index.size() == 1);
-    assert(!index.find(40).has_value());
-    assert(index.find(20).value() == "twenty");
+    CHECK(index.erase(40));
+    CHECK(index.size() == 1);
+    CHECK(!index.find(40).has_value());
+    CHECK(index.find(20).value() == "twenty");
 }
 
 void test_erase_multiple_segments_and_all_keys() {
@@ -284,26 +287,28 @@ void test_erase_multiple_segments_and_all_keys() {
         index.insert(entry.first, entry.second);
     }
 
-    assert(index.model_rebuild_count_for_testing() == 0);
-    assert(index.erase(1));
-    assert(index.erase(100));
-    assert(index.size() == 4);
-    assert(index.model_rebuild_count_for_testing() == 0);
-    assert(!index.find(1).has_value());
-    assert(index.model_rebuild_count_for_testing() == 1);
-    assert(!index.find(100).has_value());
-    assert(index.find(0).value() == "zero");
-    assert(index.find(102).value() == "one hundred two");
-    assert(index.segments().front().starting_position == 0);
-    assert(index.segments().back().ending_position == index.size() - 1);
+    CHECK(index.model_rebuild_count_for_testing() == 0);
+    CHECK(index.erase(1));
+    CHECK(index.erase(100));
+    CHECK(index.size() == 4);
+    CHECK(index.model_rebuild_count_for_testing() == 0);
+    CHECK(!index.find(1).has_value());
+    CHECK(index.model_rebuild_count_for_testing() == 1);
+    CHECK(!index.find(100).has_value());
+    CHECK(index.find(0).value() == "zero");
+    CHECK(index.find(102).value() == "one hundred two");
+    CHECK(index.segments().front().starting_position == 0);
+    CHECK(index.segments().back().ending_position == index.size() - 1);
 
-    assert(index.erase(0));
-    assert(index.erase(2));
-    assert(index.erase(101));
-    assert(index.erase(102));
-    assert(index.size() == 0);
-    assert(index.segments().empty());
-    assert(!index.find(101).has_value());
+    CHECK(index.erase(0));
+    CHECK(index.erase(2));
+    CHECK(index.erase(101));
+    CHECK(index.erase(102));
+    CHECK(index.size() == 0);
+    CHECK(index.model_rebuild_count_for_testing() == 1);
+    CHECK(!index.find(101).has_value());
+    CHECK(index.model_rebuild_count_for_testing() == 2);
+    CHECK(index.segments().empty());
 }
 
 void test_range_queries() {
@@ -319,11 +324,11 @@ void test_range_queries() {
     const std::vector<Index::Entry> all_entries = {
         {10, "ten"}, {20, "twenty"}, {30, "thirty"}, {40, "forty"}};
 
-    assert(index.range(20, 30) == middle_entries);
-    assert(index.range(21, 39) == single_entry);
-    assert(index.range(15, 15).empty());
-    assert(index.range(35, 25).empty());
-    assert(index.range(10, 40) == all_entries);
+    CHECK(index.range(20, 30) == middle_entries);
+    CHECK(index.range(21, 39) == single_entry);
+    CHECK(index.range(15, 15).empty());
+    CHECK(index.range(35, 25).empty());
+    CHECK(index.range(10, 40) == all_entries);
 }
 
 void test_range_after_insert_and_erase() {
@@ -335,20 +340,24 @@ void test_range_after_insert_and_erase() {
     index.insert(101, "one hundred one");
     index.insert(102, "one hundred two");
 
-    assert(index.segments().size() == 2);
+    CHECK(index.model_rebuild_count_for_testing() == 0);
     const auto before_erase = index.range(1, 101);
-    assert(before_erase.size() == 4);
-    assert(before_erase[0].first == 1);
-    assert(before_erase[1].first == 2);
-    assert(before_erase[2].first == 100);
-    assert(before_erase[3].first == 101);
+    CHECK(before_erase.size() == 4);
+    CHECK(before_erase[0].first == 1);
+    CHECK(before_erase[1].first == 2);
+    CHECK(before_erase[2].first == 100);
+    CHECK(before_erase[3].first == 101);
+    CHECK(index.model_rebuild_count_for_testing() == 0);
+    CHECK(index.segment_count() == 2);
+    CHECK(index.model_rebuild_count_for_testing() == 1);
 
-    assert(index.erase(100));
+    CHECK(index.erase(100));
     const auto after_erase = index.range(1, 101);
-    assert(after_erase.size() == 3);
-    assert(after_erase[0].first == 1);
-    assert(after_erase[1].first == 2);
-    assert(after_erase[2].first == 101);
+    CHECK(after_erase.size() == 3);
+    CHECK(after_erase[0].first == 1);
+    CHECK(after_erase[1].first == 2);
+    CHECK(after_erase[2].first == 101);
+    CHECK(index.model_rebuild_count_for_testing() == 1);
 }
 
 void test_bulk_load_empty() {
@@ -358,25 +367,25 @@ void test_bulk_load_empty() {
 
     index.bulk_load({});
 
-    assert(index.size() == 0);
-    assert(index.segments().empty());
-    assert(index.model_rebuild_count_for_testing() == rebuilds_before + 1);
+    CHECK(index.size() == 0);
+    CHECK(index.segments().empty());
+    CHECK(index.model_rebuild_count_for_testing() == rebuilds_before + 1);
 }
 
 void test_bulk_load_sorted_and_random_input() {
     PGMIndex sorted_index(0);
     sorted_index.bulk_load({{10, "ten"}, {20, "twenty"}, {30, "thirty"}});
-    assert(sorted_index.size() == 3);
-    assert(sorted_index.find(10).value() == "ten");
-    assert(sorted_index.find(20).value() == "twenty");
-    assert(sorted_index.find(30).value() == "thirty");
+    CHECK(sorted_index.size() == 3);
+    CHECK(sorted_index.find(10).value() == "ten");
+    CHECK(sorted_index.find(20).value() == "twenty");
+    CHECK(sorted_index.find(30).value() == "thirty");
 
     PGMIndex random_index(0);
     random_index.bulk_load({{30, "thirty"}, {10, "ten"}, {20, "twenty"}});
-    assert(random_index.size() == 3);
+    CHECK(random_index.size() == 3);
     const auto sorted_entries = std::vector<Index::Entry>{
         {10, "ten"}, {20, "twenty"}, {30, "thirty"}};
-    assert(random_index.range(10, 30) == sorted_entries);
+    CHECK(random_index.range(10, 30) == sorted_entries);
 }
 
 void test_bulk_load_duplicate_resolution_matches_insert() {
@@ -390,10 +399,10 @@ void test_bulk_load_duplicate_resolution_matches_insert() {
     insert_index.insert(20, "second");
     insert_index.insert(20, "last");
 
-    assert(bulk_index.size() == 2);
-    assert(bulk_index.find(20).value() == "last");
-    assert(bulk_index.find(10).value() == "ten");
-    assert(bulk_index.range(10, 20) == insert_index.range(10, 20));
+    CHECK(bulk_index.size() == 2);
+    CHECK(bulk_index.find(20).value() == "last");
+    CHECK(bulk_index.find(10).value() == "ten");
+    CHECK(bulk_index.range(10, 20) == insert_index.range(10, 20));
 }
 
 void test_bulk_load_rebuilds_once_and_supports_mutations() {
@@ -403,21 +412,21 @@ void test_bulk_load_rebuilds_once_and_supports_mutations() {
         {101, "one hundred one"}, {102, "one hundred two"}};
 
     index.bulk_load(entries);
-    assert(index.model_rebuild_count_for_testing() == 1);
-    assert(index.segments().size() == 2);
-    assert(index.size() == entries.size());
-    assert(index.find(101).value() == "one hundred one");
-    assert(index.model_rebuild_count_for_testing() == 1);
+    CHECK(index.model_rebuild_count_for_testing() == 1);
+    CHECK(index.segments().size() == 2);
+    CHECK(index.size() == entries.size());
+    CHECK(index.find(101).value() == "one hundred one");
+    CHECK(index.model_rebuild_count_for_testing() == 1);
 
     const auto expected_range = std::vector<Index::Entry>{
         {1, "one"}, {2, "two"}, {100, "one hundred"}};
-    assert(index.range(1, 100) == expected_range);
+    CHECK(index.range(1, 100) == expected_range);
 
-    assert(index.erase(1));
+    CHECK(index.erase(1));
     index.insert(50, "fifty");
-    assert(!index.find(1).has_value());
-    assert(index.find(50).value() == "fifty");
-    assert(index.size() == entries.size());
+    CHECK(!index.find(1).has_value());
+    CHECK(index.find(50).value() == "fifty");
+    CHECK(index.size() == entries.size());
 }
 
 void test_deferred_rebuild_preserves_all_values() {
@@ -426,30 +435,30 @@ void test_deferred_rebuild_preserves_all_values() {
         index.insert(key, "value-" + std::to_string(key));
     }
 
-    assert(index.model_rebuild_count_for_testing() == 0);
+    CHECK(index.model_rebuild_count_for_testing() == 0);
     for (int key = 0; key < 10; ++key) {
-        assert(index.find(key).value() == "value-" + std::to_string(key));
+        CHECK(index.find(key).value() == "value-" + std::to_string(key));
     }
-    assert(index.model_rebuild_count_for_testing() == 1);
+    CHECK(index.model_rebuild_count_for_testing() == 1);
 
     for (int key = 0; key < 5; ++key) {
-        assert(index.erase(key));
+        CHECK(index.erase(key));
     }
-    assert(index.model_rebuild_count_for_testing() == 1);
-    assert(index.size() == 5);
-    assert(!index.find(0).has_value());
-    assert(index.model_rebuild_count_for_testing() == 2);
+    CHECK(index.model_rebuild_count_for_testing() == 1);
+    CHECK(index.size() == 5);
+    CHECK(!index.find(0).has_value());
+    CHECK(index.model_rebuild_count_for_testing() == 2);
     for (int key = 5; key < 10; ++key) {
-        assert(index.find(key).value() == "value-" + std::to_string(key));
+        CHECK(index.find(key).value() == "value-" + std::to_string(key));
     }
 }
 
 void test_diagnostic_metrics_are_safe_for_empty_model() {
     PGMIndex index(64);
-    assert(index.segment_count() == 0);
-    assert(index.average_prediction_error() == 0.0);
-    assert(index.max_prediction_error() == 0.0);
-    assert(index.model_memory_bytes() == 0);
+    CHECK(index.segment_count() == 0);
+    CHECK(index.average_prediction_error() == 0.0);
+    CHECK(index.max_prediction_error() == 0.0);
+    CHECK(index.model_memory_bytes() == 0);
 }
 
 int main() {

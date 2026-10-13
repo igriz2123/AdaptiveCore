@@ -225,12 +225,35 @@ void PGMIndex::load_sorted_entries_for_testing(
     rebuild_model();
 }
 
-void PGMIndex::rebuild_model() const {
+bool PGMIndex::bulk_load_sorted(
+    const std::vector<Entry>& entries,
+    const std::function<bool()>& stop_requested) {
+    if (stop_requested && stop_requested()) return false;
+    entries_.clear();
+    segments_.clear();
+    model_dirty_ = true;
+    entries_.reserve(entries.size());
+    for (std::size_t position = 0; position < entries.size(); ++position) {
+        if (stop_requested && position % 256 == 0 && stop_requested()) return false;
+        if (position > 0 && entries[position - 1].first >= entries[position].first)
+            throw std::invalid_argument("Sorted PGM construction requires unique increasing keys");
+        entries_.push_back(entries[position]);
+    }
+    return rebuild_model(stop_requested);
+}
+
+bool PGMIndex::prepare_for_reads(const std::function<bool()>& stop_requested) {
+    if (stop_requested && stop_requested()) return false;
+    return !model_dirty_ || rebuild_model(stop_requested);
+}
+
+bool PGMIndex::rebuild_model(const std::function<bool()>& stop_requested) const {
     ++model_rebuild_count_;
-    model_dirty_ = false;
+    model_dirty_ = true;
     segments_.clear();
     if (entries_.empty()) {
-        return;
+        model_dirty_ = false;
+        return true;
     }
 
     const auto make_segment = [this](std::size_t start,
@@ -238,7 +261,7 @@ void PGMIndex::rebuild_model() const {
         const int first_key = entries_[start].first;
         const int last_key = entries_[end].first;
         const auto position_span = static_cast<double>(end - start);
-        const auto key_span = static_cast<double>(last_key - first_key);
+        const auto key_span = static_cast<double>(last_key) - static_cast<double>(first_key);
         const double slope = start == end ? 0.0 : position_span / key_span;
         const double intercept = static_cast<double>(start) -
                                  slope * static_cast<double>(first_key);
@@ -246,11 +269,16 @@ void PGMIndex::rebuild_model() const {
                                       start, end};
     };
 
-    const auto fits = [this, &make_segment](std::size_t start,
+    bool stopped = false;
+    const auto fits = [this, &make_segment, &stop_requested, &stopped](std::size_t start,
                                             std::size_t end) {
         const auto segment = make_segment(start, end);
         const double allowed_error = static_cast<double>(error_bound_);
         for (std::size_t position = start; position <= end; ++position) {
+            if (stop_requested && (position - start) % 256 == 0 && stop_requested()) {
+                stopped = true;
+                return false;
+            }
             const double prediction =
                 segment.slope * static_cast<double>(entries_[position].first) +
                 segment.intercept;
@@ -265,12 +293,16 @@ void PGMIndex::rebuild_model() const {
     std::size_t segment_start = 0;
     for (std::size_t segment_end = 1; segment_end < entries_.size();
          ++segment_end) {
+        if (stop_requested && stop_requested()) return false;
         if (!fits(segment_start, segment_end)) {
+            if (stopped) return false;
             segments_.push_back(make_segment(segment_start, segment_end - 1));
             segment_start = segment_end;
         }
     }
     segments_.push_back(make_segment(segment_start, entries_.size() - 1));
+    model_dirty_ = false;
+    return true;
 }
 
 std::size_t PGMIndex::model_rebuild_count_for_testing() const {

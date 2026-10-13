@@ -95,6 +95,33 @@ The default operation window is 64 operations. The default minimum interval betw
 
 When a switch is allowed, AdaptiveIndex creates a fresh target index and rebuilds it from canonical data. It does not migrate directly between index implementations. PGM rebuilds use `bulk_load()`; HashIndex and BPlusTree rebuilds use normal inserts.
 
+### Online migration prototype
+
+`src/migration/OnlineAdaptiveIndex.*` adds a separate concurrent facade for
+B+Tree ↔ PGM migration. The source stays authoritative while a worker collects
+a consistent snapshot in small batches, builds a private candidate, and replays
+ordered mutations. PGM model preparation happens before publication. Cutover
+requires an empty delta queue and sequence parity, then old readers drain through
+generation leases. Pre-cutover cancellation, queue limits and a deadline abort
+discard the candidate while retaining the source.
+
+The existing concrete indexes are protected by per-generation mutexes. This
+supports concurrent clients but does not claim lock-free or parallel index
+execution. Snapshot batches and publication briefly require an admission gate;
+there is no full-dataset clone or rebuild inside that gate. Workload reversal
+currently requests cancellation explicitly; no new drift detector is introduced.
+
+Run the correctness/smoke demonstration after building with the Release preset:
+
+```powershell
+.\build\release\AdaptiveCoreOnlineDemo.exe
+```
+
+It emits stage timings for both directions and a cancellation example. These
+are smoke measurements, not publication-ready performance results. The protocol,
+API contract, tests and current limitations are documented in
+[`docs/ONLINE_MIGRATION.md`](docs/ONLINE_MIGRATION.md).
+
 ## Workload Generation
 
 [`DatasetGenerator`](src/benchmark/DatasetGenerator.h) creates deterministic integer-key datasets:
@@ -239,6 +266,34 @@ cmake --build build --config Release
 
 ## Testing
 
+All test expectations use `tests/TestCheck.h`. Its `CHECK` macro evaluates the
+expression exactly once and exits with a diagnostic on failure, including in
+Release builds with `NDEBUG`. Standard `assert` must not be used for test
+expectations: it can silently remove checks and operations from Release tests.
+
+The suite includes eleven project test executables and two checks of the test
+helper, including differential index-contract and online migration tests. The
+helper is compiled with `NDEBUG` in every configuration. Its failure
+test requires a deliberately false expectation to exit with status 1 and report
+the expression and source location; an unrelated crash is not accepted.
+
+For separate reproducible Release and Debug builds, use the checked-in presets:
+
+```powershell
+cmake --preset release
+cmake --build --preset release --parallel 4
+ctest --preset release
+
+cmake --preset debug
+cmake --build --preset debug --parallel 4
+ctest --preset debug
+```
+
+These builds live under `build/release` and `build/debug`. Use Release binaries
+for performance measurements; Debug is for correctness and debugging. The
+existing `build/` commands below remain supported. If using the Release preset,
+the benchmark executable is `.\build\release\AdaptiveCoreBenchmark.exe`.
+
 Run all registered tests:
 
 ```powershell
@@ -253,6 +308,14 @@ The current test targets cover:
 - Benchmark timing results and custom operations.
 - CSV reporting.
 - AdaptiveIndex workload analysis, policy decisions, switching, cooldown behavior, and data correctness.
+
+Current foundation work and deferred research scope are recorded in
+[`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
+
+The approved research direction and evidence-driven paper roadmap are recorded
+in [`docs/RESEARCH_PLAN.md`](docs/RESEARCH_PLAN.md), with the logical contract in
+[`docs/INDEX_CONTRACT.md`](docs/INDEX_CONTRACT.md) and an initial primary-source
+comparison in [`docs/RELATED_WORK.md`](docs/RELATED_WORK.md).
 
 ## Running Benchmarks
 
