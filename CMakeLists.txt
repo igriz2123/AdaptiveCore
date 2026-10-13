@@ -32,6 +32,24 @@ add_executable(OnlineMigrationControllerTests tests/OnlineMigrationControllerTes
 target_link_libraries(OnlineMigrationControllerTests PRIVATE AdaptiveCoreOnlineControl)
 add_test(NAME OnlineMigrationControllerTests COMMAND OnlineMigrationControllerTests)
 
+# Isolated from MemoryFootprintExperiment.cpp's global allocation overrides.
+add_library(AdaptiveCoreMatched STATIC
+    src/benchmark/WorkloadTrace.cpp
+    src/benchmark/MatchedWorkloadExperiment.cpp
+    src/benchmark/MatchedExperimentReporter.cpp
+    src/benchmark/BenchmarkRunner.cpp
+    src/benchmark/DatasetGenerator.cpp
+    src/adaptive/AdaptiveIndex.cpp
+    src/adaptive/AdaptivePolicy.cpp
+    src/index/HashIndex.cpp
+)
+target_link_libraries(AdaptiveCoreMatched PUBLIC AdaptiveCoreOnlineControl)
+add_executable(AdaptiveCoreMatchedExperiment src/benchmark/MatchedExperimentMain.cpp)
+target_link_libraries(AdaptiveCoreMatchedExperiment PRIVATE AdaptiveCoreMatched)
+add_executable(MatchedWorkloadExperimentTests tests/MatchedWorkloadExperimentTests.cpp)
+target_link_libraries(MatchedWorkloadExperimentTests PRIVATE AdaptiveCoreMatched)
+add_test(NAME MatchedWorkloadExperimentTests COMMAND MatchedWorkloadExperimentTests)
+
 add_executable(IndexContractTests
     tests/IndexContractTests.cpp
     src/index/HashIndex.cpp

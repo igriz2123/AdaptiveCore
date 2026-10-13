@@ -1,5 +1,31 @@
 #include "BenchmarkRunner.h"
 
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+LatencySummary BenchmarkRunner::summarize_latencies(const std::vector<std::int64_t>& samples) {
+    LatencySummary result;
+    if (samples.empty()) return result;
+    auto sorted = samples;
+    long double total = 0;
+    for (auto sample : sorted) {
+        if (sample < 0) throw std::invalid_argument("Latency cannot be negative");
+        total += sample;
+    }
+    std::sort(sorted.begin(), sorted.end());
+    const auto quantile = [&](double fraction) {
+        return sorted[static_cast<std::size_t>(std::ceil(fraction * sorted.size())) - 1];
+    };
+    result.samples = sorted.size();
+    result.average_nanoseconds = static_cast<double>(total / sorted.size());
+    result.p50_nanoseconds = quantile(0.50);
+    result.p95_nanoseconds = quantile(0.95);
+    result.p99_nanoseconds = quantile(0.99);
+    result.maximum_nanoseconds = sorted.back();
+    return result;
+}
+
 namespace {
 
 BenchmarkResult make_empty_result(const char* operation_name) {

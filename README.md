@@ -130,6 +130,14 @@ See [`docs/ONLINE_CONTROL.md`](docs/ONLINE_CONTROL.md) for the exact thresholds,
 composition API, concurrency contract and decision events. This controller is
 not a statistical drift detector or a performance result.
 
+`AdaptiveCoreMatchedExperiment` extends the existing experiment/reporting code
+with a shared pre-generated trace, synchronized fixed/historical baselines,
+controlled and workload-driven modes, one/four clients, reference checks and
+four result CSVs. Controlled mode also includes a forced synchronous rebuild
+control. It is isolated from the old allocation tracker. See
+[`docs/MATCHED_EXPERIMENTS.md`](docs/MATCHED_EXPERIMENTS.md) for invocation,
+scheduling, metric definitions and comparison limitations.
+
 ## Workload Generation
 
 [`DatasetGenerator`](src/benchmark/DatasetGenerator.h) creates deterministic integer-key datasets:
@@ -279,7 +287,7 @@ expression exactly once and exits with a diagnostic on failure, including in
 Release builds with `NDEBUG`. Standard `assert` must not be used for test
 expectations: it can silently remove checks and operations from Release tests.
 
-The suite includes twelve project test executables and two checks of the test
+The suite includes thirteen project test executables and two checks of the test
 helper, including differential index-contract, online migration and workload
 controller tests. The helper is compiled with `NDEBUG` in every configuration. Its failure
 test requires a deliberately false expectation to exit with status 1 and report

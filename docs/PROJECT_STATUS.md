@@ -152,3 +152,38 @@ These are validation durations. No throughput, latency-benefit or cancellation-
 efficiency measurement is claimed. The controller requires explicit observations
 and coordinated ownership of lifecycle commands; its policy thresholds are an
 initial heuristic, with concurrency schedule and event-history limits documented.
+
+## Matched experiment harness — 2026-10-13
+
+`ChangingWorkloadExperiment::run_matched`, shared `WorkloadTrace` preparation,
+`BenchmarkRunner` quantiles and `BenchmarkReporter` multi-schema output now support
+matched initial data and operation streams for fixed B+Tree, fixed PGM, historical
+synchronous AdaptiveIndex and online index/controller. An approved extra forced
+synchronous rebuild control enables identical-trigger mechanical comparisons.
+The locked migration core, controller, historical baseline and backends are unchanged.
+
+One/four-client execution uses deterministic assignment and conflict-preserving
+waves. Controlled mode forces either direction; workload mode records the actual
+policy behavior. Metrics, frontier-ID caveats, reference checks, teardown, schemas
+and commands are documented in [MATCHED_EXPERIMENTS.md](MATCHED_EXPERIMENTS.md).
+No CPU/memory measurement or publication-scale sweep is included.
+
+Checkpoint validation on Windows/MinGW:
+
+- Root Release build and full CTest: **15/15 passed**, 8.26 seconds.
+- Documented Debug preset build and full CTest: **15/15 passed**, 78.63 seconds.
+- New matched-harness check: 0.20 seconds Release, 0.43 seconds Debug.
+- Seven small test functions cover all four configurations with one/four clients,
+  conflicting trace order, both forced directions, forced synchronous latency,
+  workload decision history, partial-build reversal, normal/exception teardown,
+  quantiles, schema/quoting/non-overwrite behavior and invalid input.
+- Three checkpoint smoke invocations (192 operations/run, 64 initial entries,
+  common seed 2026 and fingerprint) produced 14 configuration runs and 12 CSVs.
+  All reference/result/execution checks passed and latency summaries were sensible.
+  Both controlled online directions completed. The workload-driven online smoke
+  observed B+Tree -> PGM -> B+Tree -> PGM, with no assertion that this outcome
+  repeats under every concurrent schedule.
+
+Smoke files are retained under ignored `build/` outputs and labelled as a working-
+tree harness run. They are functional validation, not research findings. Source
+and test/configuration files form the checkpoint; generated files are excluded.

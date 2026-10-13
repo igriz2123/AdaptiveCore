@@ -3,6 +3,7 @@
 #include "../index/Index.h"
 
 #include <chrono>
+#include <cstdint>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -16,8 +17,18 @@ struct BenchmarkResult {
     std::chrono::nanoseconds average_elapsed_per_operation;
 };
 
+struct LatencySummary {
+    std::size_t samples = 0;
+    double average_nanoseconds = 0;
+    std::int64_t p50_nanoseconds = 0;
+    std::int64_t p95_nanoseconds = 0;
+    std::int64_t p99_nanoseconds = 0;
+    std::int64_t maximum_nanoseconds = 0;
+};
+
 class BenchmarkRunner {
 public:
+    static LatencySummary summarize_latencies(const std::vector<std::int64_t>& samples);
     using RangeQuery = std::pair<int, int>;
 
     BenchmarkResult run_insert(

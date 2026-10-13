@@ -79,8 +79,15 @@ struct ChangingWorkloadRecord {
     std::optional<bool> false_switch;
 };
 
+struct WorkloadTrace;
+struct MatchedExperimentConfig;
+struct MatchedRunResult;
+
 class ChangingWorkloadExperiment {
 public:
+    // Matched concurrent extension; preserves the historical run/CSV interface.
+    static MatchedRunResult run_matched(const WorkloadTrace& trace,
+                                        const MatchedExperimentConfig& config);
     static std::vector<ChangingWorkloadPhase> make_phases(
         const ChangingWorkloadConfig& config);
 
