@@ -482,3 +482,7 @@ AdaptiveCore/
 `StorageEngine` is currently a small HashIndex-backed storage wrapper used by the basic executable smoke test. It is not the backend used by the benchmark or AdaptiveIndex.
 
 Generated build files, executables, and benchmark result CSV files are ignored by Git. PNG graphs under `results/graphs/` are generated analysis artifacts.
+
+Research workloads, profiles and controlled pilots are documented in
+[RESEARCH_WORKLOADS.md](docs/RESEARCH_WORKLOADS.md). Measured pre-sweep results and
+the unexecuted final matrix are in [RESEARCH_PILOT_RESULTS.md](docs/RESEARCH_PILOT_RESULTS.md).

@@ -42,6 +42,14 @@ std::int64_t scheduled_arrival_ns(std::size_t position, double rate) {
     if (value >= std::numeric_limits<std::int64_t>::max()) throw std::overflow_error("Arrival schedule exceeds nanosecond range");
     return static_cast<std::int64_t>(value);
 }
+bool performance_latency_sample_selected(std::size_t id, std::uint32_t seed, std::size_t stride) {
+    if (!stride) throw std::invalid_argument("Latency sample stride must be positive");
+    std::uint64_t x = static_cast<std::uint64_t>(id) ^ (static_cast<std::uint64_t>(seed) << 32);
+    x += 0x9e3779b97f4a7c15ULL;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    return ((x ^ (x >> 31)) % stride) == 0;
+}
 
 PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceOptions& options) {
     if ((options.backend != PerformanceBackend::BPlusTree && options.backend != PerformanceBackend::PGM && options.backend != PerformanceBackend::Historical && options.backend != PerformanceBackend::Online) ||
@@ -49,7 +57,8 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         (options.control != PerformanceControl::Manual && options.control != PerformanceControl::Controller && options.control != PerformanceControl::ControllerNoCancellation) ||
         (options.backend != PerformanceBackend::Online && options.control != PerformanceControl::Manual))
         throw std::invalid_argument("Invalid backend/arrival/control mode combination");
-    if (options.run_id.empty() || trace.initial_entries.empty() || trace.operations.empty() ||
+    if (!options.latency_sample_stride || (options.completion_only_timing && !options.latency_sampling) ||
+        options.run_id.empty() || trace.initial_entries.empty() || trace.operations.empty() ||
         (options.clients != 1 && options.clients != 4) || (options.arrival == ArrivalMode::Direct && options.clients != 1) ||
         (options.arrival == ArrivalMode::Scheduled && !options.latency_sampling) ||
         (options.telemetry && !options.latency_sampling) || options.telemetry_window.count() <= 0 || options.settle_timeout.count() <= 0 ||
@@ -155,7 +164,8 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     const auto execute = [&](std::size_t position, std::size_t client) {
         auto& record = result.samples[position];
         record.id = trace.operations[position].id; record.client = client;
-        if (options.latency_sampling) {
+        record.latency_sampled = options.latency_sampling && performance_latency_sample_selected(record.id, trace.seed, options.latency_sample_stride);
+        if (options.latency_sampling && (!options.completion_only_timing || record.latency_sampled)) {
             record.start_ns = since(origin);
             if (options.arrival != ArrivalMode::Scheduled) record.scheduled_ns = record.dispatch_ns = record.start_ns;
         }
@@ -183,6 +193,8 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         } else { std::lock_guard<std::mutex> lock(backend_mutex); invoke(*native); }
         if (controller) controller->observe(request.operation);
         if (options.latency_sampling) record.completion_ns = since(origin);
+        if (options.latency_sampling && options.arrival != ArrivalMode::Scheduled && options.completion_only_timing && !record.latency_sampled)
+            record.scheduled_ns = record.dispatch_ns = record.completion_ns; // No independent arrival in closed loop.
         ++record.executions;
     };
     std::vector<std::thread> workers;
@@ -275,6 +287,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         // Only this post-run validation touches a harness reference map/set.
         std::map<int, std::string> reference(trace.initial_entries.begin(), trace.initial_entries.end());
         std::set<int> deleted;
+        std::uint64_t inferred_sequence=trace.initial_entries.size();
         for (auto position : result.mutation_order) {
             const auto& request = trace.operations[position].request;
             auto& record = result.samples[position];
@@ -287,6 +300,12 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
                 result.journal_result_mismatches += existed != record.delete_succeeded;
                 if (existed) { record.successful_delete = true; ++result.successful_deletes; deleted.insert(request.key); }
                 else { record.failed_delete = true; ++result.failed_deletes; }
+            }
+            if(online&&(record.new_key_insert||record.overwrite||record.successful_delete)) {
+                record.logical_mutation_sequence=++inferred_sequence;
+                for(const auto& migration:result.migrations)
+                    if(record.logical_mutation_sequence>migration.status.snapshot_sequence&&record.logical_mutation_sequence<=migration.status.source_sequence)
+                        record.captured_migration_ordinal=migration.generation;
             }
         }
         const auto final = online ? online->range(std::numeric_limits<int>::min(), std::numeric_limits<int>::max()) : native->range(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
@@ -311,6 +330,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     if (options.latency_sampling) {
         std::vector<std::int64_t> lateness, queue, waiting, service, response;
         for (const auto& r : result.samples) {
+            if (!r.latency_sampled) continue;
             lateness.push_back(r.dispatch_ns - r.scheduled_ns); queue.push_back(r.start_ns - r.scheduled_ns);
             waiting.push_back(r.start_ns - r.dispatch_ns); service.push_back(r.completion_ns - r.start_ns);
             response.push_back(r.completion_ns - r.scheduled_ns);
@@ -341,11 +361,14 @@ std::vector<PerformanceWindow> build_performance_windows(const PerformanceResult
     }
     const auto bucket = [&](std::int64_t time) -> PerformanceWindow& { return windows.at(static_cast<std::size_t>(time / width)); };
     for (const auto& r : result.samples) {
-        ++bucket(r.scheduled_ns).scheduled; ++bucket(r.dispatch_ns).dispatched; ++bucket(r.start_ns).admitted; ++bucket(r.completion_ns).completed;
+        ++bucket(r.scheduled_ns).scheduled; ++bucket(r.dispatch_ns).dispatched;
+        if (!result.options.completion_only_timing) ++bucket(r.start_ns).admitted;
+        ++bucket(r.completion_ns).completed;
         if (r.new_key_insert || r.overwrite || r.successful_delete || r.failed_delete) {
             auto& w = bucket(r.mutation_ns);
             w.inserts += r.new_key_insert; w.overwrites += r.overwrite; w.deletes += r.successful_delete; w.failed_deletes += r.failed_delete; w.reinserts += r.reinsert;
             w.successful_mutations += r.new_key_insert || r.overwrite || r.successful_delete;
+            w.captured_source_mutations += r.captured_migration_ordinal != 0;
         }
     }
     for (const auto& replay : result.replay_events) ++bucket(replay.time_ns).replayed;
@@ -359,8 +382,9 @@ std::vector<PerformanceWindow> build_performance_windows(const PerformanceResult
     for (auto& w : windows) {
         scheduled += w.scheduled; dispatched += w.dispatched; admitted += w.admitted; completed += w.completed;
         w.offered_backlog = scheduled - admitted; w.dispatched_queue = dispatched - admitted; w.active_requests = admitted - completed;
+        w.offered_outstanding = scheduled - completed; w.dispatched_outstanding = dispatched - completed;
         const auto duration = w.end_ns - w.start_ns;
-        if (duration > 0) { w.lambda = w.successful_mutations * 1e9 / duration; w.mu = w.replayed * 1e9 / duration; }
+        if (duration > 0) { w.lambda = w.successful_mutations * 1e9 / duration; w.mu = w.replayed * 1e9 / duration;w.source_lambda=w.captured_source_mutations*1e9/duration; }
     }
     return windows;
 }
@@ -370,6 +394,7 @@ bool performance_result_valid(const PerformanceResult& r) {
     for (const auto& m : r.migrations) {
         const auto& s = m.status;
         if (s.state == MigrationState::Failed || !terminal(s.state)) return false;
+        if(static_cast<std::size_t>(std::count_if(r.samples.begin(),r.samples.end(),[&](const auto& op){return op.captured_migration_ordinal==m.generation;}))!=s.captured_mutations)return false;
         if (s.state == MigrationState::Completed && (!s.cutover_committed || s.candidate_sequence != s.cutover_sequence || s.source_sequence != s.cutover_sequence || s.captured_mutations != s.replayed_mutations)) return false;
     }
     return true;

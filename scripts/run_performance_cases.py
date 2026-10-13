@@ -9,6 +9,21 @@ import sys
 sys.dont_write_bytecode = True
 
 
+def selected_latency_count(operations, seed, stride):
+    if stride < 1:
+        raise ValueError("Invalid sampling stride")
+    if stride == 1:
+        return operations
+    mask = (1 << 64) - 1
+    count = 0
+    for operation_id in range(1, operations + 1):
+        x = ((operation_id ^ (seed << 32)) + 0x9e3779b97f4a7c15) & mask
+        x = ((x ^ (x >> 30)) * 0xbf58476d1ce4e5b9) & mask
+        x = ((x ^ (x >> 27)) * 0x94d049bb133111eb) & mask
+        count += ((x ^ (x >> 31)) % stride == 0)
+    return count
+
+
 def read_result(directory):
     directory = Path(directory)
     with (directory / "performance_run.csv").open(newline="", encoding="utf-8") as stream:
@@ -29,10 +44,14 @@ def read_result(directory):
                 raise ValueError(f"Invalid schema widths: {path}")
     with (directory / "performance_latency.csv").open(newline="", encoding="utf-8") as stream:
         latencies = {row["Definition"]: row for row in csv.DictReader(stream)}
+    expected_samples = selected_latency_count(int(run["Operations"]), int(run["Seed"]), int(run.get("LatencySampleStride", "1")))
     for row in latencies.values():
         if run["LatencySamplingEnabled"] == "true":
-            if int(row["SampleCount"]) != int(run["Operations"]) or not (0 <= float(row["P50Ns"]) <= float(row["P95Ns"]) <= float(row["P99Ns"]) <= float(row["MaximumNs"])):
+            count = int(row["SampleCount"])
+            if count != expected_samples or (count and not (0 <= float(row["P50Ns"]) <= float(row["P95Ns"]) <= float(row["P99Ns"]) <= float(row["MaximumNs"]))):
                 raise ValueError("Invalid latency samples/quantiles")
+            if not count and any(row[k] for k in ("MeanNs", "P50Ns", "P95Ns", "P99Ns", "MaximumNs")):
+                raise ValueError("No samples must mean unavailable latency")
         elif row["MeanNs"]:
             raise ValueError("Disabled latency sampling must not fabricate values")
     with (directory / "performance_windows.csv").open(newline="", encoding="utf-8") as stream:
@@ -46,7 +65,15 @@ def read_result(directory):
                 raise ValueError("Common-window rate mismatch")
         if window["SequenceLag"] and int(window["SourceSequence"]) - int(window["CandidateSequence"]) != int(window["SequenceLag"]):
             raise ValueError("Sequence lag mismatch")
-    if windows and any(sum(int(w[field]) for w in windows) != int(run["Operations"]) for field in ("ScheduledCount", "DispatchedCount", "AdmittedCount", "CompletedCount")):
+        if window.get("CapturedSourceMutations"):
+            expected=int(window["CapturedSourceMutations"])/seconds
+            actual=float(window["SourceLambdaMutationsPerSecond"])
+            if abs(expected-actual)>max(1e-6,abs(actual)*1e-12):
+                raise ValueError("Captured source common-window rate mismatch")
+    fields = ["ScheduledCount", "DispatchedCount", "CompletedCount"]
+    if run.get("AdmissionTimestampsComplete", "true") == "true":
+        fields.append("AdmittedCount")
+    if windows and any(sum(int(w[field]) for w in windows) != int(run["Operations"]) for field in fields):
         raise ValueError("Window operation counts do not conserve trace")
     return {"run": run, "latencies": latencies, "windows": windows}
 

@@ -23,6 +23,11 @@ struct PerformanceOptions {
     std::chrono::milliseconds telemetry_window{100}, settle_timeout{5000};
     bool latency_sampling = true, telemetry = true, resource_sampling = true;
     bool operation_csv = true;
+    // Default preserves full timing. Reduced profile omits unsampled start clocks;
+    // exact completion/mutation/replay windows remain, admission windows unavailable.
+    std::size_t latency_sample_stride = 1;
+    bool completion_only_timing = false;
+    std::string measurement_profile = "FullOrCustom";
     OnlineMigrationOptions migration;
     OnlineControllerOptions controller;
     std::size_t repetition = 1, execution_order = 1;
@@ -33,6 +38,8 @@ struct PerformanceOperation {
     std::int64_t scheduled_ns = 0, dispatch_ns = 0, start_ns = 0, completion_ns = 0, mutation_ns = 0;
     unsigned char executions = 0;
     bool delete_succeeded = false;
+    bool latency_sampled = true;
+    std::uint64_t logical_mutation_sequence=0, captured_migration_ordinal=0;
     // Classification is assigned by post-run ordered journal replay.
     bool new_key_insert = false, overwrite = false, successful_delete = false, failed_delete = false, reinsert = false;
 };
@@ -49,7 +56,10 @@ struct PerformanceWindow {
     std::size_t scheduled = 0, dispatched = 0, admitted = 0, completed = 0, successful_mutations = 0, replayed = 0;
     std::size_t inserts = 0, overwrites = 0, deletes = 0, failed_deletes = 0, reinserts = 0;
     std::int64_t offered_backlog = 0, dispatched_queue = 0, active_requests = 0;
+    std::int64_t offered_outstanding = 0, dispatched_outstanding = 0;
     double lambda = 0, mu = 0;
+    std::size_t captured_source_mutations=0;
+    double source_lambda=0;
     std::optional<PerformanceStatusSample> observation;
 };
 struct PerformanceMigration {
@@ -88,6 +98,7 @@ struct PerformanceResult {
 
 // Relative steady-clock nanoseconds, operation 1 arrives at origin.
 std::int64_t scheduled_arrival_ns(std::size_t zero_based_position, double offered_rate);
+bool performance_latency_sample_selected(std::size_t id, std::uint32_t seed, std::size_t stride);
 std::vector<PerformanceWindow> build_performance_windows(const PerformanceResult& result);
 PerformanceResult run_performance(const WorkloadTrace&, const PerformanceOptions&);
 bool performance_result_valid(const PerformanceResult&);

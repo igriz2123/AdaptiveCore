@@ -2,6 +2,24 @@
 
 Updated: 2026-10-14
 
+## Research workload freeze and pre-sweep pilots
+
+Numeric workload specifications, deterministic per-client mutation ownership,
+phase metadata and explicit latency/convergence profiles are implemented. The user
+authorized only the narrow sampling/window extension; migration/controller/native
+semantics, checked mode and resource implementation remain unchanged. Captured-source
+rates are separated from all foreground writes after timing. Stage-controlled reversal
+uses the same OnlineAdaptiveIndex, not another migration framework.
+
+71 pilot/calibration children passed validation, including an intended backlog abort.
+Final Release/Debug passed 21/21 (10.18s/73.19s). Choose 2048 keys/4000 operations as
+a proposed prototype scale; mutation shapes remain separate. PGM preparation dominates
+some forward migrations, reverse replay capacity remains unidentified, and nominal
+1ms status polling can cluster. The proposed final matrix is specified but not run
+and trajectory/capacity claims retain explicit launch gates. See
+[RESEARCH_WORKLOADS.md](RESEARCH_WORKLOADS.md) and
+[RESEARCH_PILOT_RESULTS.md](RESEARCH_PILOT_RESULTS.md).
+
 ## Open-loop performance runner milestone
 
 The separate performance executable now uses prepared WorkloadTrace inputs with

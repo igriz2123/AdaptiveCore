@@ -76,6 +76,16 @@ add_test(NAME PerformanceRunnerTests COMMAND PerformanceRunnerTests)
 add_test(NAME PerformanceCliTests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/PerformanceCliTests.py $<TARGET_FILE:AdaptiveCorePerformanceExperiment>)
 
+add_library(AdaptiveCoreResearch STATIC src/benchmark/ResearchWorkload.cpp src/benchmark/ResearchReversal.cpp)
+target_link_libraries(AdaptiveCoreResearch PUBLIC AdaptiveCorePerformance)
+add_executable(AdaptiveCoreResearchPilot src/benchmark/ResearchPilotMain.cpp)
+target_link_libraries(AdaptiveCoreResearchPilot PRIVATE AdaptiveCoreResearch)
+add_executable(ResearchPilotTests tests/ResearchPilotTests.cpp)
+target_link_libraries(ResearchPilotTests PRIVATE AdaptiveCoreResearch)
+add_test(NAME ResearchPilotTests COMMAND ResearchPilotTests)
+add_test(NAME ResearchPilotCliTests COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/ResearchPilotCliTests.py $<TARGET_FILE:AdaptiveCoreResearchPilot>)
+
 add_executable(IndexContractTests
     tests/IndexContractTests.cpp
     src/index/HashIndex.cpp

@@ -1,0 +1,61 @@
+#include "ResearchWorkload.h"
+#include "ResearchReversal.h"
+#include <filesystem>
+#include <iostream>
+#include <map>
+#include <set>
+#include <stdexcept>
+
+int main(int argc,char* argv[]) {
+    try {
+        std::map<std::string,std::string> args;
+        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps"};
+        for(int i=1;i<argc;++i) {
+            std::string key=argv[i];
+            if(key=="--help") {std::cout<<"ResearchPilot: --output FRESH_DIRECTORY --initial-size N --operations N --clients 1|4 --rate R --reads-bps N --ranges-bps N --inserts-bps N --overwrites-bps N --deletes-bps N --failed-deletes-bps N --value-bytes N --seed N --profile latency|convergence|full|bare --sample-stride N --initial bplus|pgm --reversal snapshot|build|early-replay|late-replay|ready --cancel true|false\n";return 0;}
+            if(key.substr(0,2)!="--"||!allowed.count(key.substr(2))||i+1>=argc||!args.emplace(key.substr(2),argv[++i]).second)throw std::invalid_argument("Unknown/duplicate/missing research argument");
+        }
+        const auto get=[&](const std::string& k,const std::string& fallback){auto it=args.find(k);return it==args.end()?fallback:it->second;};
+        const auto number=[&](const std::string& k,std::size_t fallback){const auto text=get(k,std::to_string(fallback));if(text.empty()||text.find_first_not_of("0123456789")!=std::string::npos)throw std::invalid_argument("Expected unsigned research number");auto n=std::stoull(text);if(n>1000000000ULL)throw std::invalid_argument("Research number too large");return static_cast<std::size_t>(n);};
+        const auto boolean=[&](const std::string& k,bool fallback){auto text=get(k,fallback?"true":"false");if(text!="true"&&text!="false")throw std::invalid_argument("Expected research boolean");return text=="true";};
+        ResearchWorkloadSpec s;
+        s.initial_population=number("initial-size",1024);s.total_operations=number("operations",8000);s.clients=number("clients",1);
+        std::size_t used=0;auto rate=get("rate","10000");s.offered_ops_per_second=std::stod(rate,&used);if(used!=rate.size())throw std::invalid_argument("Invalid rate");
+        s.point_read_bps=number("reads-bps",2000);s.range_bps=number("ranges-bps",0);s.new_insert_bps=number("inserts-bps",1000);s.overwrite_bps=number("overwrites-bps",6000);s.delete_bps=number("deletes-bps",1000);s.failed_delete_bps=number("failed-deletes-bps",0);
+        s.point_hit_bps=number("hit-bps",9500);s.range_selectivity_bps=number("selectivity-bps",100);s.value_bytes=number("value-bytes",32);s.seed=static_cast<std::uint32_t>(number("seed",2026));s.reuse_deleted_keys=boolean("reuse-deleted",true);
+        s.prefix_operations=number("prefix-operations",0);
+        const std::array<std::string,6> prefix_keys{"prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps"};
+        for(std::size_t k=0;k<6;++k)s.prefix_bps[k]=number(prefix_keys[k],s.prefix_bps[k]);
+        const auto output=get("output","");if(output.empty()||std::filesystem::exists(output))throw std::runtime_error("Specify a fresh output directory");
+        const auto workload=generate_research_workload(s);
+        const auto initial=get("initial","bplus");if(initial!="bplus"&&initial!="pgm")throw std::invalid_argument("Invalid initial family");
+        const auto source=initial=="bplus"?IndexChoice::BPlusTree:IndexChoice::PGM;
+        const auto point=get("reversal","");
+        if(!point.empty()) {
+            const auto r=run_research_reversal(workload,source,point,boolean("cancel",true));
+            write_research_reversal(output,r);write_research_workload_metadata(output,workload);
+            std::cout<<"PASS stage-controlled reversal; handshake timing is mechanism-only.\n";return 0;
+        }
+        PerformanceOptions o;o.run_id=get("run-id","research-pilot");o.source_label=get("source-label","unrecorded-working-tree");
+        o.initial=source;o.target=source==IndexChoice::PGM?IndexChoice::BPlusTree:IndexChoice::PGM;
+        const auto backend=get("backend","online");
+        if(backend=="online")o.backend=PerformanceBackend::Online;else if(backend=="bplus")o.backend=PerformanceBackend::BPlusTree;else if(backend=="pgm")o.backend=PerformanceBackend::PGM;else throw std::invalid_argument("Invalid research backend");
+        const auto arrival=get("arrival","scheduled");if(arrival=="scheduled")o.arrival=ArrivalMode::Scheduled;else if(arrival=="unlimited")o.arrival=ArrivalMode::Unlimited;else if(arrival=="direct")o.arrival=ArrivalMode::Direct;else throw std::invalid_argument("Invalid arrival");
+        const auto profile=get("profile","convergence");
+        o.measurement_profile=profile;
+        if(profile=="latency") {o.telemetry=false;o.resource_sampling=false;}
+        else if(profile=="convergence") {o.latency_sample_stride=number("sample-stride",32);o.completion_only_timing=true;}
+        else if(profile=="full") {o.latency_sample_stride=number("sample-stride",1);}
+        else if(profile=="bare") {o.latency_sampling=false;o.telemetry=false;o.resource_sampling=false;}
+        else throw std::invalid_argument("Invalid measurement profile");
+        o.clients=s.clients;o.offered_operations_per_second=s.offered_ops_per_second;o.manual_start_id=number("start-id",65);
+        o.telemetry_window=std::chrono::milliseconds(number("window-ms",1));o.spin_window=std::chrono::microseconds(number("spin-us",0));o.operation_csv=true;
+        o.migration.maximum_pending_mutations=number("maximum-pending",4096);o.migration.migration_timeout=std::chrono::milliseconds(number("deadline-ms",30000));o.settle_timeout=std::chrono::milliseconds(number("settle-ms",5000));
+        o.repetition=number("repetition",1);o.execution_order=number("execution-order",1);
+        const auto result=run_performance(workload.trace,o);
+        write_performance_results(output,result);write_research_workload_metadata(output,workload);
+        if(!performance_result_valid(result)||result.new_key_inserts!=workload.operation_counts[2]||result.overwrites!=workload.operation_counts[3]||result.successful_deletes!=workload.operation_counts[4]||result.failed_deletes!=workload.operation_counts[5])throw std::runtime_error("Pilot validation/composition failed");
+        std::cout<<"PASS research pilot; achieved="<<result.achieved_operations_per_second<<" ops/s; samples="<<result.service_latency.samples<<".\n";
+        return 0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}

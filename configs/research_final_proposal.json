@@ -1,0 +1,283 @@
+{
+  "schema_version": 1,
+  "purpose": "final_specification_only",
+  "status": "proposed_not_executed",
+  "generator": "ResearchUniformOwnedKeysV1",
+  "base_checkpoint": "53f480bb933546c13ac8885adbe4987c23495c94",
+  "initial_population": 2048,
+  "total_operations": 4000,
+  "value_bytes": 32,
+  "clients": 1,
+  "seeds": [
+    2026,
+    2027,
+    2028,
+    2029,
+    2030,
+    2031,
+    2032,
+    2033,
+    2034,
+    2035,
+    2036,
+    2037,
+    2038,
+    2039,
+    2040,
+    2041,
+    2042,
+    2043,
+    2044,
+    2045
+  ],
+  "profiles": {
+    "latency": {
+      "profile": "latency",
+      "sample-stride": 1,
+      "telemetry": false,
+      "resources": false
+    },
+    "convergence": {
+      "profile": "convergence",
+      "sample-stride": 8,
+      "telemetry": true,
+      "resources": true,
+      "window-ms": 1
+    }
+  },
+  "limits": {
+    "maximum-pending": 4096,
+    "deadline-ms": 30000,
+    "settle-ms": 5000,
+    "child_timeout_seconds": 60
+  },
+  "g2": {
+    "directions": [
+      "bplus-to-pgm",
+      "pgm-to-bplus"
+    ],
+    "workload": {
+      "reads-bps": 2000,
+      "ranges-bps": 0,
+      "inserts-bps": 1000,
+      "overwrites-bps": 6000,
+      "deletes-bps": 1000,
+      "failed-deletes-bps": 0,
+      "hit-bps": 9500,
+      "selectivity-bps": 100,
+      "reuse-deleted": true
+    },
+    "offered_ops_s": [
+      2000
+    ],
+    "start-id": 65,
+    "control": "manual",
+    "profiles": [
+      "latency",
+      "convergence"
+    ],
+    "repetitions": 20,
+    "conditions": 2,
+    "runs": 80,
+    "interpretation": "Implementation-specific directional costs; PGM sorted/bulk construction includes initial model work, BPlusTree incremental construction.",
+    "supplementary_load": 10000
+  },
+  "g4": {
+    "directions": [
+      "bplus-to-pgm",
+      "pgm-to-bplus"
+    ],
+    "clients": 1,
+    "total_operations": 256,
+    "prefix_operations": 128,
+    "points": [
+      "snapshot-first-partial-batch",
+      "build-first-positive-checkpoint",
+      "replay-application-8",
+      "replay-floor-75-percent-captured-prefix",
+      "ready-before-publication"
+    ],
+    "cancellation": [
+      true,
+      false
+    ],
+    "mode": "stage-controlled-mechanism-only",
+    "repetitions": 20,
+    "conditions": 20,
+    "runs": 400,
+    "prefix_and_suffix": {
+      "bplus-to-pgm": [
+        {
+          "reads-bps": 8000,
+          "ranges-bps": 0,
+          "inserts-bps": 0,
+          "overwrites-bps": 2000,
+          "deletes-bps": 0,
+          "failed-deletes-bps": 0,
+          "hit-bps": 9500,
+          "selectivity-bps": 100,
+          "reuse-deleted": true
+        },
+        {
+          "reads-bps": 500,
+          "ranges-bps": 0,
+          "inserts-bps": 500,
+          "overwrites-bps": 8500,
+          "deletes-bps": 500,
+          "failed-deletes-bps": 0,
+          "hit-bps": 9500,
+          "selectivity-bps": 100,
+          "reuse-deleted": true
+        }
+      ],
+      "pgm-to-bplus": [
+        {
+          "reads-bps": 500,
+          "ranges-bps": 0,
+          "inserts-bps": 500,
+          "overwrites-bps": 8500,
+          "deletes-bps": 500,
+          "failed-deletes-bps": 0,
+          "hit-bps": 9500,
+          "selectivity-bps": 100,
+          "reuse-deleted": true
+        },
+        {
+          "reads-bps": 9000,
+          "ranges-bps": 0,
+          "inserts-bps": 0,
+          "overwrites-bps": 1000,
+          "deletes-bps": 0,
+          "failed-deletes-bps": 0,
+          "hit-bps": 9500,
+          "selectivity-bps": 100,
+          "reuse-deleted": true
+        }
+      ]
+    },
+    "offered_rate": "not used by stage-controlled driver"
+  },
+  "g5": {
+    "directions": [
+      "bplus-to-pgm",
+      "pgm-to-bplus"
+    ],
+    "shapes": {
+      "overwrites": {
+        "reads-bps": 500,
+        "ranges-bps": 0,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "failed-deletes-bps": 0,
+        "hit-bps": 9500,
+        "selectivity-bps": 100,
+        "reuse-deleted": true
+      },
+      "new-inserts": {
+        "reads-bps": 500,
+        "ranges-bps": 0,
+        "inserts-bps": 5000,
+        "overwrites-bps": 3500,
+        "deletes-bps": 1000,
+        "failed-deletes-bps": 0,
+        "hit-bps": 9500,
+        "selectivity-bps": 100,
+        "reuse-deleted": true
+      },
+      "deletes": {
+        "reads-bps": 500,
+        "ranges-bps": 0,
+        "inserts-bps": 4500,
+        "overwrites-bps": 500,
+        "deletes-bps": 4500,
+        "failed-deletes-bps": 0,
+        "hit-bps": 9500,
+        "selectivity-bps": 100,
+        "reuse-deleted": true
+      }
+    },
+    "offered_ops_s": [
+      200,
+      2000,
+      20000
+    ],
+    "nominal_successful_mutations_s": [
+      190,
+      1900,
+      19000
+    ],
+    "start-id": 65,
+    "profiles": [
+      "convergence"
+    ],
+    "repetitions": 20,
+    "conditions": 18,
+    "runs": 360,
+    "regions": "Early convergence / preparation-limited deferred convergence / greater pressure. Not universal raw replay-capacity thresholds; reverse threshold unresolved.",
+    "latency_companion": {
+      "offered_ops_s": 2000,
+      "shapes": [
+        "overwrites"
+      ],
+      "profiles": [
+        "latency"
+      ],
+      "conditions": 2,
+      "repetitions": 20,
+      "runs": 40
+    }
+  },
+  "total_primary_runs": 880,
+  "excluded_primary_conditions": [
+    "4096 initial keys",
+    "1M or 3M offered ops/s",
+    "large thread-count sweeps",
+    "controller retuning"
+  ],
+  "primary_metrics": [
+    "exact final state and execution",
+    "terminal outcome and migration time",
+    "captured-source lambda and replay mu in common bins",
+    "core maximum sequence lag and backlog",
+    "observed lag/pending/detached trajectories at actual read times",
+    "foreground throughput",
+    "full-profile foreground p50/p95/p99 queue/service/response"
+  ],
+  "secondary_metrics": [
+    "snapshot/build/active replay/model preparation/gate/cutover/drain/cleanup",
+    "model rebuild count where available",
+    "run-level and foreground process CPU",
+    "OS working set/private commit/lifetime peak",
+    "logical migration payload estimates",
+    "observed cancellation cleanup and restart"
+  ],
+  "failure_outcomes": [
+    "backlog cancellation",
+    "deadline cancellation",
+    "failed migration",
+    "correctness or metadata failure",
+    "process timeout",
+    "scheduler invalid",
+    "insufficient metric coverage"
+  ],
+  "stopping_rules": {
+    "correctness_failure": "Stop all further cases; preserve outputs; investigate before continuing.",
+    "cancelled_or_failed_migration": "Keep as an outcome, never silently drop or retry to completion.",
+    "runtime": "Terminate child at 60 seconds, record exit 124; no invented terminal metrics.",
+    "publication_claims": "Do not infer convergence from equality of total capture/replay counts or lambda < mu."
+  },
+  "seeds_and_order": {
+    "paired": "Same seed/trace/schedule within direction or cancellation comparisons. Natural interleavings may differ.",
+    "rotation": "Rotate condition order left by repetition index; alternate latency/convergence pair order; use fresh processes and unique directories.",
+    "repetitions": "Start with all 20 planned seeds. No optional stopping when results look favorable; predeclare amendments."
+  },
+  "launch_gates": {
+    "scheduler": "Recalibrate each shape at chosen scale. Require baseline delivered rate within 1 percent, report sampled lateness and producer/client outstanding separately; do not claim fine spacing from mean rate.",
+    "latency_samples": "Full latency profile is primary for p99. Convergence samples are diagnostics; require >=400 samples for sampled distribution reporting, otherwise mark insufficient.",
+    "trajectories": "Use actual read spans; nominal 1ms polling can cluster. Require >=10 independently spaced active observations for trajectory claims, or classify coverage unavailable. Improve/calibrate observation cadence before peak-trajectory sweeps.",
+    "reverse_capacity": "No near/above threshold claim until reverse replay is sustained/measurable; current reverse cells characterize completion under source-limited load.",
+    "scope": "G4 is mechanism isolation; do not claim natural controller cancellation benefit. Fixed/synchronous controls needed for future performance-benefit claims."
+  },
+  "budget_note": "No Cartesian product over scale/client/value/distribution. G2 two direction cells, G4 twenty mechanism cells, G5 eighteen rate/shape/direction cells, plus two G5 latency companion cells. All final runs remain unexecuted and gated."
+}

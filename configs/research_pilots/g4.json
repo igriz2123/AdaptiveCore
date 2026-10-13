@@ -1,0 +1,486 @@
+{
+  "schema_version": 1,
+  "purpose": "pilot",
+  "defaults": {
+    "workload": {
+      "initial-size": 1024,
+      "operations": 8000,
+      "clients": 1,
+      "rate": 10000,
+      "reads-bps": 2000,
+      "ranges-bps": 0,
+      "inserts-bps": 1000,
+      "overwrites-bps": 6000,
+      "deletes-bps": 1000,
+      "failed-deletes-bps": 0,
+      "hit-bps": 9500,
+      "selectivity-bps": 100,
+      "value-bytes": 32,
+      "seed": 2026,
+      "reuse-deleted": true,
+      "prefix-operations": 0,
+      "prefix-reads-bps": 2000,
+      "prefix-ranges-bps": 0,
+      "prefix-inserts-bps": 1000,
+      "prefix-overwrites-bps": 6000,
+      "prefix-deletes-bps": 1000,
+      "prefix-failed-deletes-bps": 0
+    },
+    "execution": {
+      "backend": "online",
+      "initial": "bplus",
+      "profile": "convergence",
+      "sample-stride": 32,
+      "arrival": "scheduled",
+      "start-id": 65,
+      "window-ms": 1,
+      "spin-us": 0,
+      "maximum-pending": 4096,
+      "deadline-ms": 30000,
+      "settle-ms": 5000,
+      "repetition": 1
+    }
+  },
+  "cases": [
+    {
+      "name": "bplus-snapshot-cancel-True",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0
+      },
+      "execution": {
+        "initial": "bplus",
+        "reversal": "snapshot",
+        "cancel": true
+      }
+    },
+    {
+      "name": "bplus-snapshot-cancel-False",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0
+      },
+      "execution": {
+        "initial": "bplus",
+        "reversal": "snapshot",
+        "cancel": false
+      }
+    },
+    {
+      "name": "pgm-snapshot-cancel-True",
+      "workload": {
+        "reads-bps": 9000,
+        "inserts-bps": 0,
+        "overwrites-bps": 1000,
+        "deletes-bps": 0,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 500,
+        "prefix-inserts-bps": 500,
+        "prefix-overwrites-bps": 8500,
+        "prefix-deletes-bps": 500
+      },
+      "execution": {
+        "initial": "pgm",
+        "reversal": "snapshot",
+        "cancel": true
+      }
+    },
+    {
+      "name": "pgm-snapshot-cancel-False",
+      "workload": {
+        "reads-bps": 9000,
+        "inserts-bps": 0,
+        "overwrites-bps": 1000,
+        "deletes-bps": 0,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 500,
+        "prefix-inserts-bps": 500,
+        "prefix-overwrites-bps": 8500,
+        "prefix-deletes-bps": 500
+      },
+      "execution": {
+        "initial": "pgm",
+        "reversal": "snapshot",
+        "cancel": false
+      }
+    },
+    {
+      "name": "bplus-build-cancel-True",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0
+      },
+      "execution": {
+        "initial": "bplus",
+        "reversal": "build",
+        "cancel": true
+      }
+    },
+    {
+      "name": "bplus-build-cancel-False",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0
+      },
+      "execution": {
+        "initial": "bplus",
+        "reversal": "build",
+        "cancel": false
+      }
+    },
+    {
+      "name": "pgm-build-cancel-True",
+      "workload": {
+        "reads-bps": 9000,
+        "inserts-bps": 0,
+        "overwrites-bps": 1000,
+        "deletes-bps": 0,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 500,
+        "prefix-inserts-bps": 500,
+        "prefix-overwrites-bps": 8500,
+        "prefix-deletes-bps": 500
+      },
+      "execution": {
+        "initial": "pgm",
+        "reversal": "build",
+        "cancel": true
+      }
+    },
+    {
+      "name": "pgm-build-cancel-False",
+      "workload": {
+        "reads-bps": 9000,
+        "inserts-bps": 0,
+        "overwrites-bps": 1000,
+        "deletes-bps": 0,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 500,
+        "prefix-inserts-bps": 500,
+        "prefix-overwrites-bps": 8500,
+        "prefix-deletes-bps": 500
+      },
+      "execution": {
+        "initial": "pgm",
+        "reversal": "build",
+        "cancel": false
+      }
+    },
+    {
+      "name": "bplus-early-replay-cancel-True",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0
+      },
+      "execution": {
+        "initial": "bplus",
+        "reversal": "early-replay",
+        "cancel": true
+      }
+    },
+    {
+      "name": "bplus-early-replay-cancel-False",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0
+      },
+      "execution": {
+        "initial": "bplus",
+        "reversal": "early-replay",
+        "cancel": false
+      }
+    },
+    {
+      "name": "pgm-early-replay-cancel-True",
+      "workload": {
+        "reads-bps": 9000,
+        "inserts-bps": 0,
+        "overwrites-bps": 1000,
+        "deletes-bps": 0,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 500,
+        "prefix-inserts-bps": 500,
+        "prefix-overwrites-bps": 8500,
+        "prefix-deletes-bps": 500
+      },
+      "execution": {
+        "initial": "pgm",
+        "reversal": "early-replay",
+        "cancel": true
+      }
+    },
+    {
+      "name": "pgm-early-replay-cancel-False",
+      "workload": {
+        "reads-bps": 9000,
+        "inserts-bps": 0,
+        "overwrites-bps": 1000,
+        "deletes-bps": 0,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 500,
+        "prefix-inserts-bps": 500,
+        "prefix-overwrites-bps": 8500,
+        "prefix-deletes-bps": 500
+      },
+      "execution": {
+        "initial": "pgm",
+        "reversal": "early-replay",
+        "cancel": false
+      }
+    },
+    {
+      "name": "bplus-late-replay-cancel-True",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0
+      },
+      "execution": {
+        "initial": "bplus",
+        "reversal": "late-replay",
+        "cancel": true
+      }
+    },
+    {
+      "name": "bplus-late-replay-cancel-False",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0
+      },
+      "execution": {
+        "initial": "bplus",
+        "reversal": "late-replay",
+        "cancel": false
+      }
+    },
+    {
+      "name": "pgm-late-replay-cancel-True",
+      "workload": {
+        "reads-bps": 9000,
+        "inserts-bps": 0,
+        "overwrites-bps": 1000,
+        "deletes-bps": 0,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 500,
+        "prefix-inserts-bps": 500,
+        "prefix-overwrites-bps": 8500,
+        "prefix-deletes-bps": 500
+      },
+      "execution": {
+        "initial": "pgm",
+        "reversal": "late-replay",
+        "cancel": true
+      }
+    },
+    {
+      "name": "pgm-late-replay-cancel-False",
+      "workload": {
+        "reads-bps": 9000,
+        "inserts-bps": 0,
+        "overwrites-bps": 1000,
+        "deletes-bps": 0,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 500,
+        "prefix-inserts-bps": 500,
+        "prefix-overwrites-bps": 8500,
+        "prefix-deletes-bps": 500
+      },
+      "execution": {
+        "initial": "pgm",
+        "reversal": "late-replay",
+        "cancel": false
+      }
+    },
+    {
+      "name": "bplus-ready-cancel-True",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0
+      },
+      "execution": {
+        "initial": "bplus",
+        "reversal": "ready",
+        "cancel": true
+      }
+    },
+    {
+      "name": "bplus-ready-cancel-False",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0
+      },
+      "execution": {
+        "initial": "bplus",
+        "reversal": "ready",
+        "cancel": false
+      }
+    },
+    {
+      "name": "pgm-ready-cancel-True",
+      "workload": {
+        "reads-bps": 9000,
+        "inserts-bps": 0,
+        "overwrites-bps": 1000,
+        "deletes-bps": 0,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 500,
+        "prefix-inserts-bps": 500,
+        "prefix-overwrites-bps": 8500,
+        "prefix-deletes-bps": 500
+      },
+      "execution": {
+        "initial": "pgm",
+        "reversal": "ready",
+        "cancel": true
+      }
+    },
+    {
+      "name": "pgm-ready-cancel-False",
+      "workload": {
+        "reads-bps": 9000,
+        "inserts-bps": 0,
+        "overwrites-bps": 1000,
+        "deletes-bps": 0,
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-ranges-bps": 0,
+        "prefix-failed-deletes-bps": 0,
+        "prefix-reads-bps": 500,
+        "prefix-inserts-bps": 500,
+        "prefix-overwrites-bps": 8500,
+        "prefix-deletes-bps": 500
+      },
+      "execution": {
+        "initial": "pgm",
+        "reversal": "ready",
+        "cancel": false
+      }
+    }
+  ]
+}

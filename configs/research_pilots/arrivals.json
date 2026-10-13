@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "purpose": "calibration",
+  "defaults": {
+    "workload": {
+      "initial-size": 1024,
+      "operations": 8000,
+      "clients": 1,
+      "rate": 10000,
+      "reads-bps": 2000,
+      "ranges-bps": 0,
+      "inserts-bps": 1000,
+      "overwrites-bps": 6000,
+      "deletes-bps": 1000,
+      "failed-deletes-bps": 0,
+      "hit-bps": 9500,
+      "selectivity-bps": 100,
+      "value-bytes": 32,
+      "seed": 2026,
+      "reuse-deleted": true,
+      "prefix-operations": 0,
+      "prefix-reads-bps": 2000,
+      "prefix-ranges-bps": 0,
+      "prefix-inserts-bps": 1000,
+      "prefix-overwrites-bps": 6000,
+      "prefix-deletes-bps": 1000,
+      "prefix-failed-deletes-bps": 0
+    },
+    "execution": {
+      "backend": "online",
+      "initial": "bplus",
+      "profile": "convergence",
+      "sample-stride": 32,
+      "arrival": "scheduled",
+      "start-id": 65,
+      "window-ms": 1,
+      "spin-us": 0,
+      "maximum-pending": 4096,
+      "deadline-ms": 30000,
+      "settle-ms": 5000,
+      "repetition": 1
+    }
+  },
+  "cases": [
+    {
+      "name": "fixed-bplus-1000",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 4000,
+        "rate": 1000
+      },
+      "execution": {
+        "backend": "bplus",
+        "sample-stride": 8
+      }
+    },
+    {
+      "name": "fixed-pgm-1000",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 4000,
+        "rate": 1000
+      },
+      "execution": {
+        "backend": "pgm",
+        "sample-stride": 8
+      }
+    },
+    {
+      "name": "fixed-bplus-10000",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 4000,
+        "rate": 10000
+      },
+      "execution": {
+        "backend": "bplus",
+        "sample-stride": 8
+      }
+    },
+    {
+      "name": "fixed-pgm-10000",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 4000,
+        "rate": 10000
+      },
+      "execution": {
+        "backend": "pgm",
+        "sample-stride": 8
+      }
+    },
+    {
+      "name": "fixed-bplus-100000",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 4000,
+        "rate": 100000
+      },
+      "execution": {
+        "backend": "bplus",
+        "sample-stride": 8
+      }
+    },
+    {
+      "name": "fixed-pgm-100000",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 4000,
+        "rate": 100000
+      },
+      "execution": {
+        "backend": "pgm",
+        "sample-stride": 8
+      }
+    },
+    {
+      "name": "fixed-bplus-spin-100",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 4000,
+        "rate": 10000
+      },
+      "execution": {
+        "backend": "bplus",
+        "spin-us": 100,
+        "sample-stride": 8
+      }
+    },
+    {
+      "name": "four-client-arrival",
+      "workload": {
+        "reads-bps": 500,
+        "inserts-bps": 500,
+        "overwrites-bps": 8500,
+        "deletes-bps": 500,
+        "operations": 4000,
+        "rate": 10000,
+        "clients": 4
+      },
+      "execution": {
+        "sample-stride": 8
+      }
+    }
+  ]
+}

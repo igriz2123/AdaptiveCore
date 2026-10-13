@@ -22,14 +22,15 @@ def analyze(root):
         run, latency, windows = data["run"], data["latencies"], data["windows"]
         row = {"name": entry["name"], "run": run,
                "latencies": latency,
-               "maximum_offered_not_admitted": max((int(w["OfferedNotAdmitted"]) for w in windows), default=0),
-               "maximum_dispatched_not_started": max((int(w["DispatchedNotStarted"]) for w in windows), default=0),
+               "maximum_offered_not_admitted": max((int(w["OfferedNotAdmitted"]) for w in windows if w["OfferedNotAdmitted"]), default=None),
+               "maximum_dispatched_not_started": max((int(w["DispatchedNotStarted"]) for w in windows if w["DispatchedNotStarted"]), default=None),
                "window_backlog": [{k: w[k] for k in ("IntervalEndNs", "OfferedNotAdmitted", "DispatchedNotStarted")} for w in windows],
                "window_count": len(windows)}
         with (root / entry["name"] / "performance_migrations.csv").open(newline="") as stream:
             row["migrations"] = list(csv.DictReader(stream))
         rows.append(row)
         key = " / ".join(run[k] for k in ("Backend", "ArrivalMode", "Clients", "InitialEntries", "Operations", "OfferedOpsPerSecond", "SpinWindowUs", "LatencySamplingEnabled", "TelemetryEnabled", "ResourceSamplingEnabled", "ControlMode"))
+        key += " / " + run.get("LatencySampleStride", "1") + " / " + run.get("AdmissionTimestampsComplete", "true")
         groups.setdefault(key, []).append(float(run["AchievedOpsPerSecond"]))
     summaries = {}
     for key, values in groups.items():

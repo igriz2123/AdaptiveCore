@@ -1,5 +1,10 @@
 # Open-loop research performance runner
 
+Full timing remains the default. The later research milestone adds an explicitly
+selected reduced timing profile, version-2 performance metadata, and captured-source
+rate accounting; see [RESEARCH_WORKLOADS.md](RESEARCH_WORKLOADS.md). Checked-mode
+schemas remain unchanged. Reduced-profile unavailable fields must not be read as zero.
+
 The existing matched executable is **Correctness / Checked Mode**. Its conflict-
 preserving waves, per-request oracle checks, final-state checks, CSV schemas and
 tests are unchanged. Its throughput measures that deterministic harness and must
