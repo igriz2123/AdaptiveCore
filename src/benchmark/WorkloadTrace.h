@@ -25,6 +25,7 @@ struct WorkloadTrace {
     std::vector<TraceExpected> expected;
     std::map<int, std::string> final_reference;
     std::uint64_t fingerprint = 0;
+    std::size_t new_key_inserts = 0, existing_key_updates = 0, successful_deletes = 0, reinsert_after_delete = 0;
 };
 
 // Preparation validates identity/phase order and builds all expectations before

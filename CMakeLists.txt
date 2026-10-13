@@ -37,6 +37,8 @@ add_library(AdaptiveCoreMatched STATIC
     src/benchmark/WorkloadTrace.cpp
     src/benchmark/MatchedWorkloadExperiment.cpp
     src/benchmark/MatchedExperimentReporter.cpp
+    src/benchmark/ProcessResources.cpp
+    src/benchmark/ResearchMeasurement.cpp
     src/benchmark/BenchmarkRunner.cpp
     src/benchmark/DatasetGenerator.cpp
     src/adaptive/AdaptiveIndex.cpp
@@ -44,11 +46,20 @@ add_library(AdaptiveCoreMatched STATIC
     src/index/HashIndex.cpp
 )
 target_link_libraries(AdaptiveCoreMatched PUBLIC AdaptiveCoreOnlineControl)
+if(WIN32)
+    target_link_libraries(AdaptiveCoreMatched PUBLIC psapi)
+endif()
 add_executable(AdaptiveCoreMatchedExperiment src/benchmark/MatchedExperimentMain.cpp)
 target_link_libraries(AdaptiveCoreMatchedExperiment PRIVATE AdaptiveCoreMatched)
 add_executable(MatchedWorkloadExperimentTests tests/MatchedWorkloadExperimentTests.cpp)
 target_link_libraries(MatchedWorkloadExperimentTests PRIVATE AdaptiveCoreMatched)
 add_test(NAME MatchedWorkloadExperimentTests COMMAND MatchedWorkloadExperimentTests)
+add_executable(ResourceMeasurementTests tests/ResourceMeasurementTests.cpp)
+target_link_libraries(ResourceMeasurementTests PRIVATE AdaptiveCoreMatched)
+add_test(NAME ResourceMeasurementTests COMMAND ResourceMeasurementTests)
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME IsolatedRunnerTests COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/IsolatedRunnerTests.py $<TARGET_FILE:AdaptiveCoreMatchedExperiment>)
 
 add_executable(IndexContractTests
     tests/IndexContractTests.cpp

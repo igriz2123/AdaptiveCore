@@ -3,6 +3,7 @@
 
 #include <limits>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -36,6 +37,7 @@ WorkloadTrace prepare_workload_trace(std::vector<Index::Entry> initial,
         hash_string(trace.fingerprint, entry.second);
     }
     hash_number(trace.fingerprint, trace.operations.size());
+    std::set<int> deleted_keys;
     for (std::size_t position = 0; position < trace.operations.size(); ++position) {
         const auto& operation = trace.operations[position];
         if (operation.id != position + 1 || operation.phase_id == 0 ||
@@ -47,8 +49,14 @@ WorkloadTrace prepare_workload_trace(std::vector<Index::Entry> initial,
         const auto& request = operation.request;
         TraceExpected expected;
         switch (request.operation) {
-        case OperationType::Insert: trace.final_reference[request.key] = request.value; break;
-        case OperationType::Delete: expected.deleted = trace.final_reference.erase(request.key) != 0; break;
+        case OperationType::Insert:
+            if (trace.final_reference.count(request.key)) ++trace.existing_key_updates;
+            else { ++trace.new_key_inserts; if (deleted_keys.erase(request.key)) ++trace.reinsert_after_delete; }
+            trace.final_reference[request.key] = request.value; break;
+        case OperationType::Delete:
+            expected.deleted = trace.final_reference.erase(request.key) != 0;
+            if (expected.deleted) { ++trace.successful_deletes; deleted_keys.insert(request.key); }
+            break;
         case OperationType::PointLookup: {
             const auto found = trace.final_reference.find(request.key);
             if (found != trace.final_reference.end()) expected.point_value = found->second;

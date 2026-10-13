@@ -1,7 +1,9 @@
 #include "MatchedWorkloadExperiment.h"
 #include "BenchmarkReporter.h"
+#include "ResearchMeasurement.h"
 
 #include <iostream>
+#include <filesystem>
 #include <limits>
 #include <stdexcept>
 
@@ -23,12 +25,15 @@ int main(int argc, char* argv[]) {
         std::uint32_t seed = 2026;
         std::string output;
         std::string run_prefix = "smoke";
+        std::optional<MatchedConfiguration> single;
         for (int argument = 1; argument < argc; ++argument) {
             const std::string option = argv[argument];
             if (option == "--help") {
                 std::cout << "AdaptiveCoreMatchedExperiment --mode controlled|workload --clients 1|4 --initial bplus|pgm "
                     "--initial-size N --phases N,N,N --seed N --start-after N --window N --persistence N --cooldown N "
-                    "--run-id ID --source-label LABEL --output DIRECTORY\n";
+                    "--run-id ID --source-label LABEL --output DIRECTORY "
+                    "--configuration bplus|pgm|historical|online|forced --tier direct|checked|instrumented "
+                    "--repetition N --execution-order N\n";
                 return 0;
             }
             if (++argument >= argc) throw std::invalid_argument("Missing option value");
@@ -52,6 +57,17 @@ int main(int argc, char* argv[]) {
             else if (option == "--run-id") run_prefix = value;
             else if (option == "--source-label") config.source_label = value;
             else if (option == "--output") output = value;
+            else if (option == "--tier") config.measurement_tier = value;
+            else if (option == "--repetition") config.repetition = number(value);
+            else if (option == "--execution-order") config.execution_order = number(value);
+            else if (option == "--configuration") {
+                if (value == "bplus") single = MatchedConfiguration::FixedBPlusTree;
+                else if (value == "pgm") single = MatchedConfiguration::FixedPGM;
+                else if (value == "historical") single = MatchedConfiguration::AdaptiveIndex;
+                else if (value == "online") single = MatchedConfiguration::OnlineAdaptive;
+                else if (value == "forced") single = MatchedConfiguration::ForcedSynchronous;
+                else throw std::invalid_argument("Unknown configuration");
+            }
             else if (option == "--phases") {
                 std::size_t begin = 0;
                 for (std::size_t phase = 0; phase < 3; ++phase) {
@@ -64,15 +80,25 @@ int main(int argc, char* argv[]) {
             } else throw std::invalid_argument("Unknown option: " + option);
         }
         if (output.empty()) throw std::invalid_argument("Specify a fresh --output directory");
+        if (config.measurement_tier == "instrumented" && !single)
+            throw std::invalid_argument("Resource measurements require exactly one --configuration per process");
+        const std::filesystem::path directory(output);
+        if (!directory.parent_path().empty()) std::filesystem::create_directories(directory.parent_path());
+        if (!std::filesystem::create_directory(directory)) throw std::runtime_error("Output directory already exists");
+        config.fresh_process = single.has_value(); // This entry point executes just one run when selected.
+        const auto trace_started = std::chrono::steady_clock::now();
         const auto trace = generate_matched_trace(initial_count, phases, seed); // Once, before every baseline.
+        const auto trace_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - trace_started).count();
         std::vector<MatchedRunResult> runs;
         for (auto variant : {MatchedConfiguration::FixedBPlusTree, MatchedConfiguration::FixedPGM,
                              MatchedConfiguration::AdaptiveIndex, MatchedConfiguration::OnlineAdaptive,
                              MatchedConfiguration::ForcedSynchronous}) {
+            if (single && variant != *single) continue;
             if (variant == MatchedConfiguration::ForcedSynchronous && config.mode != MatchedMode::Controlled) continue;
             config.configuration = variant;
             config.run_id = run_prefix + "-" + matched_configuration_name(variant);
-            runs.push_back(ChangingWorkloadExperiment::run_matched(trace, config));
+            runs.push_back(run_research_measurement(trace, config));
+            runs.back().trace_prepare_ns = trace_ns;
         }
         BenchmarkReporter::write_matched_csv(output, runs);
         bool correct = true;

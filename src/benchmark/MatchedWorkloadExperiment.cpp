@@ -143,6 +143,10 @@ public:
         return index_->range(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
     }
     IndexChoice family() const { return family_; } // Setup-only, before clients.
+    std::optional<std::size_t> pgm_model_count() const {
+        if (config_.configuration != MatchedConfiguration::FixedPGM) return {};
+        return static_cast<PGMIndex*>(index_.get())->model_rebuild_count_for_testing();
+    }
     std::size_t setup_operations = 0;
     std::vector<MatchedMigrationRecord> records; // Read after all clients join.
 private:
@@ -277,6 +281,40 @@ public:
         record.replayed_mutations = status.replayed_mutations;
         record.replay_batches = status.replay_rounds;
         record.maximum_backlog = status.maximum_backlog;
+        record.log_current_entries = status.log_current_entries;
+        record.log_peak_entries = status.log_peak_entries;
+        record.log_current_estimated_bytes = status.log_current_estimated_bytes;
+        record.log_peak_estimated_bytes = status.log_peak_estimated_bytes;
+        record.snapshot_entries = status.snapshot_entries;
+        record.snapshot_estimated_logical_bytes = status.snapshot_estimated_logical_bytes;
+        record.candidate_entries = status.candidate_entries;
+        record.candidate_pgm_model_bytes = status.candidate_pgm_model_bytes;
+        record.model_prepare_ns = status.model_prepare_time.count();
+        record.cutover_lock_wait_ns = status.cutover_lock_wait.count();
+        record.reclamation_ns = status.reclamation_time.count();
+        record.source_sequence = status.source_sequence; record.candidate_sequence = status.candidate_sequence;
+        record.sequence_lag = status.sequence_lag; record.maximum_observed_sequence_lag = status.maximum_observed_sequence_lag;
+        record.queued_pending_entries = status.pending_mutations;
+        record.in_flight_replay_entries = status.in_flight_replay_entries;
+        record.in_flight_replay_unapplied = status.in_flight_replay_unapplied;
+        record.in_flight_replay_estimated_bytes = status.in_flight_replay_estimated_bytes;
+        record.new_key_inserts = status.new_key_inserts; record.existing_key_updates = status.existing_key_updates;
+        record.successful_deletes = status.successful_deletes;
+        record.candidate_pgm_model_rebuild_count = status.candidate_pgm_model_rebuild_count;
+        record.preserved_value_entries = status.preserved_value_entries;
+        record.preserved_value_estimated_bytes = status.preserved_value_estimated_bytes;
+        record.preserved_value_peak_entries = status.preserved_value_peak_entries;
+        record.preserved_value_peak_estimated_bytes = status.preserved_value_peak_estimated_bytes;
+        record.temporary_state_clear_ns = status.temporary_state_clear_time.count();
+        record.retired_generation_present = status.retired_generation_present;
+        record.capture_interval_ns = status.capture_time.count();
+        if (status.capture_time.count() > 0)
+            record.arrival_mutations_per_second = static_cast<double>(status.captured_mutations) * 1e9 / status.capture_time.count();
+        if (status.catchup_wall_time) {
+            record.catchup_wall_ns = status.catchup_wall_time->count();
+            if (*record.catchup_wall_ns > 0)
+                record.effective_replay_mutations_per_second = static_cast<double>(status.replayed_mutations) * 1e9 / *record.catchup_wall_ns;
+        }
         if (status.replay_time.count() > 0)
             record.replay_mutations_per_second = static_cast<double>(status.replayed_mutations) * 1e9 / status.replay_time.count();
         record.parity_violation = status.reason.find("Non-contiguous") != std::string::npos ||
@@ -314,6 +352,8 @@ MatchedRunResult ChangingWorkloadExperiment::run_matched(const WorkloadTrace& tr
     MatchedRunResult result;
     result.config = config; result.seed = trace.seed; result.trace_fingerprint = trace.fingerprint;
     result.trace_generator = trace.generator;
+    result.trace_new_key_inserts = trace.new_key_inserts; result.trace_existing_key_updates = trace.existing_key_updates;
+    result.trace_successful_deletes = trace.successful_deletes; result.trace_reinserts = trace.reinsert_after_delete;
     for (const auto& phase : trace.phases) result.phase_operation_counts.push_back(phase.end_operation - phase.begin_operation);
     result.initial_entries = trace.initial_entries.size(); result.total_operations = trace.operations.size();
     result.latency_samples.resize(trace.operations.size()); result.execution_counts.resize(trace.operations.size());
@@ -326,6 +366,7 @@ MatchedRunResult ChangingWorkloadExperiment::run_matched(const WorkloadTrace& tr
     std::unique_ptr<OnlineAdaptiveIndex> online;
     std::unique_ptr<OnlineMigrationController> controller;
     std::unique_ptr<BaselineFacade> baseline;
+    const auto initialization_started = Clock::now();
     if (config.configuration == MatchedConfiguration::OnlineAdaptive) {
         auto migration = config.migration;
         const auto stage_hook = migration.on_stage;
@@ -357,6 +398,8 @@ MatchedRunResult ChangingWorkloadExperiment::run_matched(const WorkloadTrace& tr
         result.actual_initial_family = baseline->family();
         result.legacy_setup_operations = baseline->setup_operations;
     }
+    result.initialization_ns = elapsed(initialization_started);
+    const auto pgm_initial_count = baseline ? baseline->pgm_model_count() : std::optional<std::size_t>{};
     const auto schedule = waves(trace, config);
     bool foreground_hook_called = false;
     const auto settle = [&] {
@@ -435,6 +478,7 @@ MatchedRunResult ChangingWorkloadExperiment::run_matched(const WorkloadTrace& tr
     result.start_requests = online ? start_requests.load() : result.migrations.size();
     result.cancellation_requests = cancellation_requests.load();
     result.final_validation_ns = elapsed(validation_started);
+    if (pgm_initial_count) result.fixed_pgm_foreground_rebuild_count = *baseline->pgm_model_count() - *pgm_initial_count;
     controller.reset();
     online.reset(); // Destructor joins its worker even if terminal notification preceded exit.
     baseline.reset();

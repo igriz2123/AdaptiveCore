@@ -48,7 +48,7 @@ constexpr const char* metadata_header =
     "RequestedInitialFamily,ActualInitialFamily,RequestedDirection,Clients,InitialEntries,OperationCount,"
     "ControllerWindow,PersistenceWindows,CooldownWindows,BPlusTreeOrder,PGMEpsilon,ControlledStartAfter,"
     "SnapshotBatchSize,ReplayBatchSize,MaximumPendingMutations,MigrationTimeoutMs,"
-    "SettleTimeoutMs,HooksEnabled,Compiler,CxxStandard,AssertionsDisabled";
+    "SettleTimeoutMs,HooksEnabled,Compiler,CxxStandard,AssertionsDisabled,MeasurementTier,OperationChecksEnabled,FreshProcess,Repetition,ExecutionOrder";
 std::vector<std::string> metadata(const MatchedRunResult& run) {
     const auto& config = run.config;
     std::string phases;
@@ -70,7 +70,7 @@ std::vector<std::string> metadata(const MatchedRunResult& run) {
 #else
     const bool assertions_disabled = false;
 #endif
-    return {"1", config.run_id, matched_configuration_name(config.configuration), matched_mode_name(config.mode),
+    return {"2", config.run_id, matched_configuration_name(config.configuration), matched_mode_name(config.mode),
         config.source_label, cell(run.seed), run.trace_generator, cell(run.trace_fingerprint), phases,
         to_string(config.initial_family), to_string(run.actual_initial_family),
         config.mode == MatchedMode::Controlled ? std::string(to_string(config.initial_family)) + "->" + to_string(target)
@@ -80,7 +80,8 @@ std::vector<std::string> metadata(const MatchedRunResult& run) {
         cell(config.migration.pgm_error_bound), config.mode == MatchedMode::Controlled ? cell(config.controlled_start_after) : "",
         cell(config.migration.snapshot_batch_size), cell(config.migration.replay_batch_size),
         cell(config.migration.maximum_pending_mutations), cell(config.migration.migration_timeout.count()),
-        cell(config.settle_timeout.count()), cell(hooks), compiler, cell(__cplusplus), cell(assertions_disabled)};
+        cell(config.settle_timeout.count()), cell(hooks), compiler, cell(__cplusplus), cell(assertions_disabled),
+        config.measurement_tier, cell(config.measurement_tier != "direct"), cell(config.fresh_process), cell(config.repetition), cell(config.execution_order)};
 }
 void emit(std::ofstream& output, const MatchedRunResult& run, const std::vector<std::string>& fields) {
     auto cells = metadata(run);
@@ -106,12 +107,18 @@ void BenchmarkReporter::write_matched_csv(const std::string& output_directory,
         "MigrationStarted,MigrationCompleted,MigrationCancelled,MigrationCount,MigrationCompletedCount,MigrationCancelledCount,MigrationFailedCount,StartRequests,CancellationRequests,"
         "RecommendationEvents,AcceptedControllerStarts,AcceptedControllerCancellations,CooldownSuppressions,LifecycleSuppressions,"
         "FinalKeyCount,ExactReferenceEqual,LogicalMismatchCount,OperationResultMismatchCount,ExactOnceTraceExecution,"
-        "LostMutationCount,DuplicateExecution,ParityViolationDetected,TeardownComplete\n";
+        "LostMutationCount,DuplicateExecution,ParityViolationDetected,TeardownComplete,InitializationNs,MeasuredCallNs,TracePrepareNs,"
+        "ProcessCpuUserMs,ProcessCpuSystemMs,ProcessCpuTotalMs,WorkingSetStartBytes,WorkingSetEndBytes,PeakWorkingSetBytes,ResourceMetricStatus,MeasurementEnvelopeNs,"
+        "TraceNewKeyInserts,TraceExistingKeyUpdates,TraceSuccessfulDeletes,TraceReinsertsAfterDelete,FixedPgmForegroundRebuildCount,PrivateCommitStartBytes,PrivateCommitEndBytes\n";
     outputs[1] << metadata_header << ",Samples,AverageNs,P50Ns,P95Ns,P99Ns,MaximumNs\n";
     outputs[2] << metadata_header << ",MigrationNumber,Mechanism,SourceFamily,TargetFamily,State,MigrationStarted,MigrationCompleted,MigrationCancelled,"
         "StartOperationId,CutoverOperationId,CompletionOperationId,BoundaryIdsExact,MigrationDurationNs,SnapshotNs,BuildNs,ReplayNs,"
         "ReplayedMutations,ReplayBatchCount,ReplayMutationsPerSecond,MaximumBacklog,CutoverBarrierNs,OldReaderDrainNs,"
-        "SnapshotSequence,CutoverSequence,ParityViolationDetected,Reason\n";
+        "SnapshotSequence,CutoverSequence,ParityViolationDetected,Reason,LogCurrentEntries,LogPeakEntries,LogCurrentEstimatedBytes,LogPeakEstimatedBytes,"
+        "SnapshotEntries,SnapshotEstimatedLogicalBytes,CandidateEntries,CandidatePgmModelBytes,ModelPrepareNs,CutoverLockWaitNs,ReclamationNs,"
+        "SourceSequence,CandidateSequence,SequenceLag,MaximumObservedSequenceLag,QueuedPendingEntries,InFlightReplayEntries,InFlightReplayUnapplied,InFlightReplayEstimatedBytes,"
+        "NewKeyInserts,ExistingKeyUpdates,SuccessfulDeletes,CandidatePgmModelRebuildCount,PreservedValueEntries,PreservedValueEstimatedBytes,RetiredGenerationPresent,CaptureIntervalNs,ArrivalMutationsPerSecond,CatchupWallNs,EffectiveReplayMutationsPerSecond,"
+        "PreservedValuePeakEntries,PreservedValuePeakEstimatedBytes,TemporaryStateClearNs\n";
     outputs[3] << metadata_header << ",WindowNumber,ObservationNumber,ActiveFamily,MigrationState,MigrationTarget,CutoverCommitted,"
         "Inserts,PointLookups,Ranges,DeleteAttempts,WindowOperations,WriteRatio,PointRatio,RangeRatio,Recommendation,Action,Reason\n";
     for (const auto& run : runs) {
@@ -132,8 +139,12 @@ void BenchmarkReporter::write_matched_csv(const std::string& output_directory,
             cell(run.migrations.size()), cell(completed), cell(cancelled),
             cell(failed), cell(run.start_requests), cell(run.cancellation_requests), cell(run.decisions.size()), cell(starts), cell(cancellations),
             cell(cooldown), cell(lifecycle), cell(run.final_key_count), cell(run.exact_reference_equal), cell(run.logical_mismatch_count),
-            cell(run.result_mismatch_count), cell(run.trace_execution_complete), cell(run.lost_mutation_count), cell(run.duplicate_execution),
-            cell(run.parity_violation), cell(run.teardown_complete)});
+            run.config.measurement_tier == "direct" ? "" : cell(run.result_mismatch_count), cell(run.trace_execution_complete), cell(run.lost_mutation_count), cell(run.duplicate_execution),
+            cell(run.parity_violation), cell(run.teardown_complete), cell(run.initialization_ns), cell(run.measured_call_ns), cell(run.trace_prepare_ns),
+            cell(run.resources.cpu_user_ms), cell(run.resources.cpu_system_ms), cell(run.resources.cpu_total_ms),
+            cell(run.resources.working_set_start_bytes), cell(run.resources.working_set_end_bytes), cell(run.resources.peak_working_set_bytes), run.resources.status, cell(run.measurement_envelope_ns),
+            cell(run.trace_new_key_inserts), cell(run.trace_existing_key_updates), cell(run.trace_successful_deletes), cell(run.trace_reinserts), cell(run.fixed_pgm_foreground_rebuild_count),
+            cell(run.resources.private_commit_start_bytes), cell(run.resources.private_commit_end_bytes)});
         const auto& latency = run.latency;
         emit(outputs[1], run, {cell(latency.samples), cell(latency.average_nanoseconds), cell(latency.p50_nanoseconds),
             cell(latency.p95_nanoseconds), cell(latency.p99_nanoseconds), cell(latency.maximum_nanoseconds)});
@@ -145,7 +156,16 @@ void BenchmarkReporter::write_matched_csv(const std::string& output_directory,
                 cell(migration.completion_operation_id), cell(migration.boundary_ids_exact), cell(migration.duration_ns), cell(migration.snapshot_ns),
                 cell(migration.build_ns), cell(migration.replay_ns), cell(migration.replayed_mutations), cell(migration.replay_batches),
                 cell(migration.replay_mutations_per_second), cell(migration.maximum_backlog), cell(migration.barrier_ns), cell(migration.drain_ns),
-                cell(migration.snapshot_sequence), cell(migration.cutover_sequence), cell(migration.parity_violation), migration.reason});
+                cell(migration.snapshot_sequence), cell(migration.cutover_sequence), cell(migration.parity_violation), migration.reason,
+                cell(migration.log_current_entries), cell(migration.log_peak_entries), cell(migration.log_current_estimated_bytes), cell(migration.log_peak_estimated_bytes),
+                cell(migration.snapshot_entries), cell(migration.snapshot_estimated_logical_bytes), cell(migration.candidate_entries), cell(migration.candidate_pgm_model_bytes),
+                cell(migration.model_prepare_ns), cell(migration.cutover_lock_wait_ns), cell(migration.reclamation_ns),
+                cell(migration.source_sequence), cell(migration.candidate_sequence), cell(migration.sequence_lag), cell(migration.maximum_observed_sequence_lag),
+                cell(migration.queued_pending_entries), cell(migration.in_flight_replay_entries), cell(migration.in_flight_replay_unapplied), cell(migration.in_flight_replay_estimated_bytes),
+                cell(migration.new_key_inserts), cell(migration.existing_key_updates), cell(migration.successful_deletes), cell(migration.candidate_pgm_model_rebuild_count),
+                cell(migration.preserved_value_entries), cell(migration.preserved_value_estimated_bytes), cell(migration.retired_generation_present),
+                cell(migration.capture_interval_ns), cell(migration.arrival_mutations_per_second), cell(migration.catchup_wall_ns), cell(migration.effective_replay_mutations_per_second),
+                cell(migration.preserved_value_peak_entries), cell(migration.preserved_value_peak_estimated_bytes), cell(migration.temporary_state_clear_ns)});
         }
         for (const auto& decision : run.decisions) {
             const auto& workload = decision.workload;

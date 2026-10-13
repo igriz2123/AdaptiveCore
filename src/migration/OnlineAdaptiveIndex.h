@@ -57,6 +57,24 @@ struct OnlineMigrationStatus {
     std::size_t pending_mutations = 0;
     std::size_t maximum_backlog = 0;
     std::size_t replay_rounds = 0;
+    // Retained records: pending queue PLUS detached replay batch, including
+    // provisional records. Estimate = sizeof(Mutation) + value.size(); excludes
+    // deque blocks/allocator overhead and may double-count inline string bytes.
+    std::size_t log_current_entries = 0, log_peak_entries = 0;
+    std::size_t log_current_estimated_bytes = 0, log_peak_estimated_bytes = 0;
+    std::size_t snapshot_estimated_logical_bytes = 0;
+    std::optional<std::size_t> candidate_pgm_model_bytes;
+    std::uint64_t source_sequence = 0, sequence_lag = 0, maximum_observed_sequence_lag = 0;
+    std::size_t in_flight_replay_entries = 0, in_flight_replay_estimated_bytes = 0;
+    std::size_t in_flight_replay_unapplied = 0;
+    std::size_t new_key_inserts = 0, existing_key_updates = 0, successful_deletes = 0;
+    std::optional<std::size_t> candidate_pgm_model_rebuild_count;
+    std::chrono::nanoseconds capture_time{0};
+    std::optional<std::chrono::nanoseconds> catchup_wall_time;
+    std::size_t preserved_value_entries = 0, preserved_value_estimated_bytes = 0;
+    std::size_t preserved_value_peak_entries = 0, preserved_value_peak_estimated_bytes = 0;
+    std::chrono::nanoseconds temporary_state_clear_time{0};
+    bool retired_generation_present = false;
     bool cutover_committed = false;
     bool old_index_reclaimed = false;
     std::string reason;
@@ -124,6 +142,10 @@ private:
     std::shared_ptr<Generation> make_generation(IndexChoice choice) const;
     void preserve_snapshot_value(int key);
     bool queue_mutation(const Mutation& mutation);
+    static std::size_t mutation_estimated_bytes(const Mutation& mutation);
+    void discard_last_mutation(); // gate_ held; undo provisional accounting.
+    void close_capture(); // Same capture transition, plus its interval endpoint.
+    void record_source_progress(); // gate_ held; diagnostic high-water observation.
     void require_healthy() const;
     bool stop_requested();
     void check_stop();
@@ -147,8 +169,10 @@ private:
     // for newly inserted keys; merge scanning retains keys deleted after boundary.
     std::map<int, std::optional<std::string>> snapshot_values_;
     std::deque<Mutation> pending_;
+    std::size_t pending_estimated_bytes_ = 0, preserved_estimated_bytes_ = 0;
     OnlineMigrationStatus status_;
     std::atomic<bool> cancel_{false};
+    std::atomic<std::uint64_t> applied_candidate_sequence_{0};
     std::atomic<bool> shutdown_{false};
     std::chrono::steady_clock::time_point started_;
     std::chrono::steady_clock::time_point deadline_;

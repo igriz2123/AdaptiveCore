@@ -4,6 +4,9 @@ AdaptiveCore is a C++17 research and teaching prototype for adaptive indexing. I
 
 The project is intended for controlled experiments and education. It is not a production database.
 
+Resource measurements and isolated calibration runs are documented in
+[`docs/RESOURCE_MEASUREMENT.md`](docs/RESOURCE_MEASUREMENT.md).
+
 ## Architecture
 
 ### Common Index Interface

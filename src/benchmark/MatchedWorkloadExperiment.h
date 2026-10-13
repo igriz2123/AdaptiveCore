@@ -2,6 +2,7 @@
 
 #include "WorkloadTrace.h"
 #include "BenchmarkRunner.h"
+#include "ProcessResources.h"
 #include "../adaptive/OnlineMigrationController.h"
 
 enum class MatchedConfiguration { FixedBPlusTree, FixedPGM, AdaptiveIndex, OnlineAdaptive, ForcedSynchronous };
@@ -22,6 +23,9 @@ struct MatchedExperimentConfig {
     std::chrono::milliseconds settle_timeout{5000};
     // Test-only: release coordinated worker hooks once foreground clients finish.
     std::function<void()> on_foreground_complete;
+    std::string measurement_tier = "checked";
+    bool fresh_process = false;
+    std::size_t repetition = 0, execution_order = 0;
 };
 
 struct MatchedMigrationRecord {
@@ -38,6 +42,21 @@ struct MatchedMigrationRecord {
     std::optional<std::uint64_t> snapshot_sequence, cutover_sequence;
     bool parity_violation = false;
     std::string reason;
+    std::optional<std::size_t> log_current_entries, log_peak_entries, log_current_estimated_bytes, log_peak_estimated_bytes;
+    std::optional<std::size_t> snapshot_entries, snapshot_estimated_logical_bytes, candidate_entries, candidate_pgm_model_bytes;
+    std::optional<std::int64_t> model_prepare_ns, cutover_lock_wait_ns, reclamation_ns;
+    std::optional<std::uint64_t> source_sequence, candidate_sequence, sequence_lag, maximum_observed_sequence_lag;
+    std::optional<std::size_t> queued_pending_entries, in_flight_replay_entries, in_flight_replay_estimated_bytes;
+    std::optional<std::size_t> in_flight_replay_unapplied;
+    std::optional<std::size_t> new_key_inserts, existing_key_updates, successful_deletes, candidate_pgm_model_rebuild_count;
+    std::optional<std::size_t> preserved_value_entries, preserved_value_estimated_bytes;
+    std::optional<bool> retired_generation_present;
+    std::optional<std::int64_t> capture_interval_ns;
+    std::optional<double> arrival_mutations_per_second;
+    std::optional<std::int64_t> catchup_wall_ns;
+    std::optional<double> effective_replay_mutations_per_second;
+    std::optional<std::size_t> preserved_value_peak_entries, preserved_value_peak_estimated_bytes;
+    std::optional<std::int64_t> temporary_state_clear_ns;
 };
 
 struct MatchedRunResult {
@@ -62,4 +81,8 @@ struct MatchedRunResult {
     bool duplicate_execution = false, parity_violation = false;
     bool teardown_complete = false;
     std::optional<std::size_t> lost_mutation_count; // Not inferred from final-state differences.
+    RunResources resources;
+    std::int64_t initialization_ns = 0, measured_call_ns = 0, trace_prepare_ns = 0, measurement_envelope_ns = 0;
+    std::size_t trace_new_key_inserts = 0, trace_existing_key_updates = 0, trace_successful_deletes = 0, trace_reinserts = 0;
+    std::optional<std::size_t> fixed_pgm_foreground_rebuild_count;
 };

@@ -1,6 +1,20 @@
 # AdaptiveCore implementation status
 
-Updated: 2026-10-08
+Updated: 2026-10-13
+
+## Resource measurement and calibration milestone
+
+Windows process CPU, working set, private commit, and lifetime peak working set
+are available through a separate measurement wrapper. Instrumented runs execute
+one configuration/trace in a fresh child process, with recorded cyclic ordering.
+Migration status exposes retained log estimates, preserved-value estimates,
+sequence lag, detached replay state, capture/replay rate intervals, and existing
+stage/model diagnostics. Native indexes and controller policy are unchanged.
+See [RESOURCE_MEASUREMENT.md](RESOURCE_MEASUREMENT.md) for metric definitions and
+the remaining closed-loop/PGM/scheduler limitations. Measured calibration and
+17/17 Release/Debug validation are recorded in
+[RESOURCE_CALIBRATION_RESULTS.md](RESOURCE_CALIBRATION_RESULTS.md).
+Final G2/G4/G5 sweeps are not begun.
 
 ## Scope
 

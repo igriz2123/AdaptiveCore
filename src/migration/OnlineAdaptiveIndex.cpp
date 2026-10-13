@@ -128,17 +128,44 @@ void OnlineAdaptiveIndex::preserve_snapshot_value(int key) {
     const auto existing = canonical_.find(key);
     snapshot_values_.emplace(key, existing == canonical_.end()
         ? std::optional<std::string>{} : std::optional<std::string>{existing->second});
+    preserved_estimated_bytes_ += sizeof(decltype(snapshot_values_)::value_type) +
+        (existing == canonical_.end() ? 0 : existing->second.size());
+    status_.preserved_value_peak_entries = std::max(status_.preserved_value_peak_entries, snapshot_values_.size());
+    status_.preserved_value_peak_estimated_bytes = std::max(status_.preserved_value_peak_estimated_bytes, preserved_estimated_bytes_);
+}
+std::size_t OnlineAdaptiveIndex::mutation_estimated_bytes(const Mutation& mutation) {
+    return sizeof(Mutation) + (mutation.value ? mutation.value->size() : 0);
+}
+void OnlineAdaptiveIndex::close_capture() {
+    if (capture_) status_.capture_time = elapsed(started_);
+    capture_ = false;
+}
+void OnlineAdaptiveIndex::record_source_progress() {
+    status_.source_sequence = sequence_;
+    const auto lag = sequence_ - applied_candidate_sequence_.load();
+    status_.maximum_observed_sequence_lag = std::max(status_.maximum_observed_sequence_lag, lag);
+}
+void OnlineAdaptiveIndex::discard_last_mutation() {
+    status_.log_current_estimated_bytes -= mutation_estimated_bytes(pending_.back());
+    pending_estimated_bytes_ -= mutation_estimated_bytes(pending_.back());
+    --status_.log_current_entries;
+    pending_.pop_back();
 }
 bool OnlineAdaptiveIndex::queue_mutation(const Mutation& mutation) {
     if (!capture_) return false;
     if (pending_.size() >= options_.maximum_pending_mutations) {
         status_.reason = "delta backlog limit";
-        capture_ = false;
+        close_capture();
         cancellation_requested_at_ = Clock::now();
         cancel_.store(true);
         return false; // Foreground writes still proceed against the source.
     }
     pending_.push_back(mutation); // Allocate log storage before mutating the source.
+    ++status_.log_current_entries;
+    status_.log_current_estimated_bytes += mutation_estimated_bytes(mutation);
+    pending_estimated_bytes_ += mutation_estimated_bytes(mutation);
+    status_.log_peak_entries = std::max(status_.log_peak_entries, status_.log_current_entries);
+    status_.log_peak_estimated_bytes = std::max(status_.log_peak_estimated_bytes, status_.log_current_estimated_bytes);
     return true;
 }
 
@@ -156,23 +183,26 @@ void OnlineAdaptiveIndex::insert(int key, const std::string& value) {
     try {
         if (added) existing = canonical_.emplace(key, prepared).first;
     } catch (...) {
-        if (queued) pending_.pop_back();
+        if (queued) discard_last_mutation();
         throw; // Active index has not been touched.
     }
     try {
         std::lock_guard<std::mutex> data(active_->data_mutex);
         active_->index->insert(key, value);
     } catch (...) {
-        if (queued) pending_.pop_back();
+        if (queued) discard_last_mutation();
         if (added) canonical_.erase(existing);
         poisoned_ = true; // Existing backends do not guarantee rollback on allocation failure.
-        capture_ = false;
+        close_capture();
         cancel_.store(true);
         throw;
     }
     if (!added) existing->second = std::move(prepared);
     ++sequence_;
     if (queued) {
+        record_source_progress();
+        if (added) ++status_.new_key_inserts;
+        else ++status_.existing_key_updates;
         ++status_.captured_mutations;
         status_.maximum_backlog = std::max(status_.maximum_backlog, pending_.size());
     }
@@ -190,15 +220,17 @@ bool OnlineAdaptiveIndex::erase(int key) {
         std::lock_guard<std::mutex> data(active_->data_mutex);
         if (!active_->index->erase(key)) throw std::logic_error("Active/canonical delete mismatch");
     } catch (...) {
-        if (queued) pending_.pop_back();
+        if (queued) discard_last_mutation();
         poisoned_ = true;
-        capture_ = false;
+        close_capture();
         cancel_.store(true);
         throw;
     }
     canonical_.erase(existing);
     ++sequence_;
     if (queued) {
+        record_source_progress();
+        ++status_.successful_deletes;
         ++status_.captured_mutations;
         status_.maximum_backlog = std::max(status_.maximum_backlog, pending_.size());
     }
@@ -221,6 +253,8 @@ bool OnlineAdaptiveIndex::start_migration(IndexChoice target) {
         status_.source = active_->choice;
         status_.target = target;
         status_.snapshot_sequence = status_.candidate_sequence = sequence_;
+        status_.source_sequence = sequence_;
+        applied_candidate_sequence_.store(sequence_);
         status_.state = MigrationState::Snapshotting;
         snapshot_cursor_.reset();
         capture_ = snapshot_open_ = true;
@@ -243,7 +277,7 @@ bool OnlineAdaptiveIndex::cancel_migration() {
         status_.reason = "explicit cancellation";
         cancellation_requested_at_ = Clock::now();
     }
-    capture_ = false;
+    close_capture();
     cancel_.store(true);
     return true;
 }
@@ -263,6 +297,14 @@ OnlineMigrationStatus OnlineAdaptiveIndex::migration_status() const {
     std::lock_guard<std::mutex> gate(gate_);
     auto result = status_;
     result.pending_mutations = pending_.size();
+    result.candidate_sequence = applied_candidate_sequence_.load();
+    result.sequence_lag = result.source_sequence - result.candidate_sequence;
+    result.in_flight_replay_entries = result.log_current_entries - pending_.size();
+    result.in_flight_replay_estimated_bytes = result.log_current_estimated_bytes - pending_estimated_bytes_;
+    if (!terminal(result.state) && result.sequence_lag >= result.pending_mutations)
+        result.in_flight_replay_unapplied = static_cast<std::size_t>(result.sequence_lag - result.pending_mutations);
+    result.preserved_value_entries = snapshot_values_.size();
+    result.preserved_value_estimated_bytes = preserved_estimated_bytes_;
     return result;
 }
 bool OnlineAdaptiveIndex::stop_requested() {
@@ -272,7 +314,7 @@ bool OnlineAdaptiveIndex::stop_requested() {
     if (!cancel_.load()) {
         status_.reason = "migration deadline";
         cancellation_requested_at_ = Clock::now();
-        capture_ = false;
+        close_capture();
         cancel_.store(true);
     }
     return true;
@@ -292,15 +334,20 @@ void OnlineAdaptiveIndex::finish(MigrationState state, std::string reason, Clock
     std::deque<Mutation> old_log;
     {
         std::lock_guard<std::mutex> gate(gate_);
-        capture_ = snapshot_open_ = false;
+        close_capture();
+        snapshot_open_ = false;
         old_snapshot.swap(snapshot_values_);
         old_log.swap(pending_);
+        pending_estimated_bytes_ = preserved_estimated_bytes_ = 0;
     }
+    const auto clear_started = Clock::now();
     old_snapshot.clear();
     old_log.clear();
     {
         std::lock_guard<std::mutex> gate(gate_);
         status_.state = state;
+        status_.temporary_state_clear_time = elapsed(clear_started);
+        status_.log_current_entries = status_.log_current_estimated_bytes = 0;
         if (!reason.empty()) status_.reason = std::move(reason);
         status_.total_time = elapsed(started);
         if (cancellation_requested_at_)
@@ -317,10 +364,12 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
     auto phase_started = started;
     bool preparing_model = false;
     bool replaying = false;
+    std::optional<Clock::time_point> catchup_started;
     std::size_t partial_replayed = 0;
     const auto record_partial = [&] {
         std::lock_guard<std::mutex> gate(gate_);
         status_.candidate_entries = candidate ? candidate->index->size() : 0;
+        if (catchup_started) status_.catchup_wall_time = elapsed(*catchup_started);
         if (preparing_model) status_.model_prepare_time += elapsed(phase_started);
         else if (replaying) {
             status_.replay_time += elapsed(phase_started);
@@ -355,6 +404,8 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                         : live == canonical_.end() ? saved->first : std::min(live->first, saved->first);
                     if (saved != snapshot_values_.end() && saved->first == key) {
                         if (saved->second) batch.emplace_back(key, *saved->second);
+                        preserved_estimated_bytes_ -= sizeof(decltype(snapshot_values_)::value_type) +
+                            (saved->second ? saved->second->size() : 0);
                         saved = snapshot_values_.erase(saved);
                     } else batch.emplace_back(key, live->second);
                     if (live != canonical_.end() && live->first == key) ++live;
@@ -362,10 +413,15 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                 }
             }
             // Growth of the full snapshot vector is outside the admission gate.
-            for (auto& entry : batch) snapshot.push_back(std::move(entry));
+            std::size_t batch_logical_bytes = 0;
+            for (auto& entry : batch) {
+                batch_logical_bytes += sizeof(Entry) + entry.second.size();
+                snapshot.push_back(std::move(entry));
+            }
             {
                 std::lock_guard<std::mutex> gate(gate_);
                 status_.snapshot_entries = snapshot.size();
+                status_.snapshot_estimated_logical_bytes += batch_logical_bytes;
             }
             if (options_.on_snapshot_batch) options_.on_snapshot_batch(snapshot.size());
             if (done) break;
@@ -404,6 +460,7 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
             status_.candidate_entries = candidate->index->size();
         }
         timed_phase = MigrationState::CatchingUp;
+        catchup_started = Clock::now();
         std::uint64_t candidate_sequence;
         {
             std::lock_guard<std::mutex> gate(gate_);
@@ -414,10 +471,13 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
             while (true) {
                 check_stop();
                 std::deque<Mutation> batch;
+                std::size_t batch_estimated_bytes = 0;
                 {
                     std::lock_guard<std::mutex> gate(gate_);
                     for (std::size_t count = 0; count < options_.replay_batch_size && !pending_.empty(); ++count) {
+                        batch_estimated_bytes += mutation_estimated_bytes(pending_.front());
                         batch.push_back(std::move(pending_.front()));
+                        pending_estimated_bytes_ -= mutation_estimated_bytes(batch.back());
                         pending_.pop_front();
                     }
                 }
@@ -434,15 +494,20 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                     else if (!candidate->index->erase(mutation.key))
                         throw std::logic_error("Migration replay delete mismatch");
                     candidate_sequence = mutation.sequence;
+                    applied_candidate_sequence_.store(candidate_sequence);
                     ++partial_replayed;
                     if (options_.on_replay_progress)
                         options_.on_replay_progress(candidate_sequence, batch.size() - partial_replayed);
                 }
                 replaying = false;
+                const auto batch_entries = batch.size();
+                batch.clear(); // Release records before lowering retained-record counters.
                 {
                     std::lock_guard<std::mutex> gate(gate_);
                     status_.candidate_sequence = candidate_sequence;
-                    status_.replayed_mutations += batch.size();
+                    status_.replayed_mutations += batch_entries;
+                    status_.log_current_entries -= batch_entries;
+                    status_.log_current_estimated_bytes -= batch_estimated_bytes;
                     ++status_.replay_rounds;
                     status_.replay_time += elapsed(replay_started);
                 }
@@ -456,6 +521,10 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
             {
                 std::lock_guard<std::mutex> gate(gate_);
                 status_.model_prepare_time += elapsed(prepare_started);
+                if (target == IndexChoice::PGM) {
+                    status_.candidate_pgm_model_bytes = static_cast<PGMIndex*>(candidate->index.get())->model_memory_bytes();
+                    status_.candidate_pgm_model_rebuild_count = static_cast<PGMIndex*>(candidate->index.get())->model_rebuild_count_for_testing();
+                }
             }
             preparing_model = false;
             observe(MigrationState::ReadyToCutover);
@@ -469,7 +538,7 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                 if (Clock::now() >= deadline_) {
                     status_.reason = "migration deadline";
                     cancellation_requested_at_ = Clock::now();
-                    capture_ = false;
+                    close_capture();
                     cancel_.store(true);
                     throw MigrationStopped{};
                 }
@@ -477,10 +546,12 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                 const auto barrier_started = Clock::now();
                 status_.state = MigrationState::CuttingOver;
                 old = std::move(active_);
+                status_.retired_generation_present = true;
                 active_ = std::move(candidate);
-                capture_ = false;
+                close_capture();
                 published = status_.cutover_committed = true;
                 status_.cutover_sequence = candidate_sequence;
+                status_.catchup_wall_time = elapsed(*catchup_started);
                 status_.candidate_entries = active_->index->size();
                 status_.state = MigrationState::DrainingOldReaders;
                 status_.cutover_time = elapsed(barrier_started);
@@ -515,6 +586,7 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                 status_.reader_drain_time = drain_time;
                 status_.reclamation_time = elapsed(reclaim_started);
                 status_.old_index_reclaimed = reclaimed;
+                status_.retired_generation_present = false;
             }
             finish(MigrationState::Completed, {}, started);
             return;
