@@ -98,6 +98,9 @@ void OnlineMigrationController::decide(const WorkloadSnapshot& workload) {
         } else if (cancellation_requested_) {
             decision.action = OnlineMigrationAction::SuppressedByLifecycle;
             decision.reason = "cancellation already requested";
+        } else if (!options_.workload_reversal_cancellation) {
+            decision.action = OnlineMigrationAction::SuppressedByLifecycle;
+            decision.reason = "workload-reversal cancellation disabled by ablation";
         } else {
             // Reversal cancellation bypasses start persistence/cooldown. Those
             // filters must not keep an obsolete private candidate running.

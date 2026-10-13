@@ -22,6 +22,9 @@ struct OnlineControllerOptions {
     // Test-only coordination before a start/cancel API call, outside index locks.
     // Runs with the controller mutex held: must not re-enter the controller.
     std::function<void(OnlineMigrationAction)> on_before_action;
+    // Experimental ablation only: suppress workload-reversal cancellation.
+    // Core backlog/deadline/failure safeguards are independent and unchanged.
+    bool workload_reversal_cancellation = true;
 };
 
 struct OnlineControllerDecision {

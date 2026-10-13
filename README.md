@@ -7,6 +7,10 @@ The project is intended for controlled experiments and education. It is not a pr
 Resource measurements and isolated calibration runs are documented in
 [`docs/RESOURCE_MEASUREMENT.md`](docs/RESOURCE_MEASUREMENT.md).
 
+The matched harness is **Correctness / Checked Mode**. A separate scheduled-arrival
+performance runner is documented in [`docs/PERFORMANCE_RUNNER.md`](docs/PERFORMANCE_RUNNER.md).
+Checked-mode throughput is not the primary research performance measurement.
+
 ## Architecture
 
 ### Common Index Interface

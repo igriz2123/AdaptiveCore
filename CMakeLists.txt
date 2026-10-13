@@ -61,6 +61,21 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME IsolatedRunnerTests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/IsolatedRunnerTests.py $<TARGET_FILE:AdaptiveCoreMatchedExperiment>)
 
+# Performance execution is separate from the locked correctness/wave harness.
+add_library(AdaptiveCorePerformance STATIC
+    src/benchmark/ArrivalScheduler.cpp
+    src/benchmark/PerformanceRunner.cpp
+    src/benchmark/PerformanceReporter.cpp
+)
+target_link_libraries(AdaptiveCorePerformance PUBLIC AdaptiveCoreMatched)
+add_executable(AdaptiveCorePerformanceExperiment src/benchmark/PerformanceMain.cpp)
+target_link_libraries(AdaptiveCorePerformanceExperiment PRIVATE AdaptiveCorePerformance)
+add_executable(PerformanceRunnerTests tests/PerformanceRunnerTests.cpp)
+target_link_libraries(PerformanceRunnerTests PRIVATE AdaptiveCorePerformance)
+add_test(NAME PerformanceRunnerTests COMMAND PerformanceRunnerTests)
+add_test(NAME PerformanceCliTests COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/PerformanceCliTests.py $<TARGET_FILE:AdaptiveCorePerformanceExperiment>)
+
 add_executable(IndexContractTests
     tests/IndexContractTests.cpp
     src/index/HashIndex.cpp

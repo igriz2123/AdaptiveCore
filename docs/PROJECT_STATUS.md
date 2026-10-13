@@ -1,6 +1,26 @@
 # AdaptiveCore implementation status
 
-Updated: 2026-10-13
+Updated: 2026-10-14
+
+## Open-loop performance runner milestone
+
+The separate performance executable now uses prepared WorkloadTrace inputs with
+one/four persistent clients, scheduled arrivals or unlimited execution, in-memory
+samples and exact post-run write-order/final-state validation. Checked mode, its
+stronger read checks/waves and CSVs remain unchanged. Common windows align lambda,
+mu, sequence lag, queue/detached estimates and actual observation timestamps.
+The requested cancellation ablation adds only a default-enabled reversal option;
+core safeguards, thresholds, migration protocol and native indexes are unchanged.
+
+Release and Debug both passed 19/19 checks (10.17 s and 82.72 s). Calibration includes
+67 performance children and one identical-trace checked control. Timestamp sampling
+roughly doubles bare execution cost; zero-spin arrivals are bursty; spin improves
+lateness at substantial CPU cost. Overload queue growth is observable. A 1024-key,
+400512-operation read-heavy calibration at 100k lasts about four seconds, but cannot
+establish sustained write-pressure convergence. PGM scaling remains a limitation.
+See [PERFORMANCE_RUNNER.md](PERFORMANCE_RUNNER.md) and
+[OPEN_LOOP_CALIBRATION_RESULTS.md](OPEN_LOOP_CALIBRATION_RESULTS.md).
+Final G2/G4/G5 sweeps remain unstarted.
 
 ## Resource measurement and calibration milestone
 

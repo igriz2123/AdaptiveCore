@@ -1,0 +1,106 @@
+#include "PerformanceRunner.h"
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
+
+namespace {
+template <class T> std::string cell(const T& value) { std::ostringstream s; s << std::boolalpha << std::setprecision(17) << value; return s.str(); }
+template <class T> std::string cell(const std::optional<T>& value) { return value ? cell(*value) : ""; }
+void row(std::ofstream& f, const std::vector<std::string>& values) {
+    bool first = true;
+    for (const auto& value : values) {
+        if (!first) f << ',';
+        first = false;
+        if (value.find_first_of(",\"\r\n") == std::string::npos) f << value;
+        else { f << '"'; for (char c : value) { if (c == '"') f << '"'; f << c; } f << '"'; }
+    }
+    f << '\n';
+}
+constexpr const char* meta_header = "PerformanceSchemaVersion,RunId,ExecutionMode,Backend,ArrivalMode,ControlMode,Seed,TraceFingerprint,TraceGenerator,Clients,InitialEntries,Operations,OfferedOpsPerSecond,RequestedInitialFamily,ActualInitialFamily,TargetFamily,ManualStartOperationId,TelemetryWindowNs,TelemetryEnabled,LatencySamplingEnabled,ResourceSamplingEnabled,OperationCsvEnabled,SpinWindowUs,SchedulerMechanism,SourceLabel,Repetition,ExecutionOrder,BPlusTreeOrder,PGMEpsilon,ControllerWindow,PersistenceWindows,CooldownWindows,MaximumPendingMutations,MigrationTimeoutMs,SettleTimeoutMs,Compiler,CxxStandard,AssertionsDisabled,TimeOrigin,FinalValidationOrder,ConcurrentReadResultsChecked";
+std::vector<std::string> metadata(const PerformanceResult& r) {
+    const auto& o = r.options;
+#ifdef NDEBUG
+    const bool disabled = true;
+#else
+    const bool disabled = false;
+#endif
+#ifdef __VERSION__
+    const std::string compiler = __VERSION__;
+#else
+    const std::string compiler = "unknown";
+#endif
+    return {"1", o.run_id, "Performance", performance_backend_name(o.backend), arrival_mode_name(o.arrival),
+        o.backend == PerformanceBackend::Online ? performance_control_name(o.control) : o.backend == PerformanceBackend::Historical ? "HistoricalInternalPolicy" : "NotApplicable",
+        cell(r.seed), cell(r.fingerprint), r.generator, cell(o.clients), cell(r.initial_entries), cell(r.operations),
+        o.arrival == ArrivalMode::Scheduled ? cell(o.offered_operations_per_second) : "", to_string(o.initial),to_string(r.actual_initial_family),
+        o.backend == PerformanceBackend::Online && o.control == PerformanceControl::Manual ? to_string(o.target) : "",
+        o.backend == PerformanceBackend::Online && o.control == PerformanceControl::Manual ? cell(o.manual_start_id) : "",
+        cell(std::chrono::duration_cast<std::chrono::nanoseconds>(o.telemetry_window).count()), cell(o.telemetry), cell(o.latency_sampling), cell(o.resource_sampling),cell(o.operation_csv),
+        cell(o.spin_window.count()), r.scheduler_mechanism, o.source_label, cell(o.repetition), cell(o.execution_order),
+        cell(o.migration.bplus_tree_order), cell(o.migration.pgm_error_bound), cell(o.controller.window_size), cell(o.controller.persistence_windows),
+        cell(o.controller.cooldown_windows), cell(o.migration.maximum_pending_mutations), cell(o.migration.migration_timeout.count()), cell(o.settle_timeout.count()),
+        compiler, cell(__cplusplus), cell(disabled), "SteadyClockExperimentStart", "ActualSerializedWriteJournal", "false"};
+}
+void emit(std::ofstream& f, const PerformanceResult& r, std::vector<std::string> fields) {
+    auto values = metadata(r); values.insert(values.end(), fields.begin(), fields.end()); row(f, values);
+}
+}
+void write_performance_results(const std::string& path, const PerformanceResult& r) {
+    const std::filesystem::path directory(path);
+    if (path.empty()) throw std::invalid_argument("Specify fresh performance output");
+    if (!directory.parent_path().empty()) std::filesystem::create_directories(directory.parent_path());
+    if (!std::filesystem::create_directory(directory)) throw std::runtime_error("Refusing existing performance directory");
+    const std::array<const char*, 7> names{"performance_run.csv","performance_latency.csv","performance_operations.csv","performance_windows.csv","performance_migrations.csv","performance_controller.csv","performance_replay.csv"};
+    std::array<std::ofstream, 7> files;
+    for (std::size_t i = 0; i < files.size(); ++i) { files[i].open(directory / names[i]); if (!files[i]) throw std::runtime_error("Cannot create performance output"); }
+    files[0] << meta_header << ",InitializationNs,ForegroundRuntimeNs,SettlementNs,PostRunValidationNs,CompleteCallNs,ResourceEnvelopeNs,AchievedOpsPerSecond,DispatcherSpinNs,FinalEntries,ExactFinalState,ExactOnce,JournalResultMismatches,FinalMismatches,SequentialOracleEqualDiagnostic,TeardownComplete,NewKeyInserts,Overwrites,SuccessfulDeletes,FailedDeletes,ReinsertsAfterDelete,FixedPgmForegroundRebuilds,ProcessCpuUserMs,ProcessCpuSystemMs,ProcessCpuTotalMs,ProcessCpuCoreEquivalentPercent,WorkingSetStartBytes,WorkingSetEndBytes,PeakWorkingSetBytes,PrivateCommitStartBytes,PrivateCommitEndBytes,ResourceMetricStatus,ForegroundCpuUserMs,ForegroundCpuSystemMs,ForegroundCpuTotalMs,ForegroundCpuCoreEquivalentPercent,DispatcherRuntimeNs,DispatcherSleepSectionNs,DispatcherNonWaitWallNs,FinalActiveMutationSequence,ExpectedActiveMutationSequence\n";
+    std::optional<double> cpu_percent;
+    if (r.resources.cpu_total_ms && r.total_call_ns > 0) cpu_percent = *r.resources.cpu_total_ms * 1e6 / r.total_call_ns * 100;
+    std::optional<double> foreground_percent;
+    if (r.foreground_resources.cpu_total_ms && r.foreground_ns > 0) foreground_percent = *r.foreground_resources.cpu_total_ms * 1e6 / r.foreground_ns * 100;
+    emit(files[0], r, {cell(r.initialization_ns),cell(r.foreground_ns),cell(r.settlement_ns),cell(r.validation_ns),cell(r.total_call_ns),cell(r.resource_envelope_ns),cell(r.achieved_operations_per_second),cell(r.dispatcher_spin_ns),
+        cell(r.final_entries),cell(r.exact_final_state),cell(r.exact_once),cell(r.journal_result_mismatches),cell(r.final_mismatches),cell(r.sequential_oracle_equal),cell(r.teardown_complete),
+        cell(r.new_key_inserts),cell(r.overwrites),cell(r.successful_deletes),cell(r.failed_deletes),cell(r.reinserts),cell(r.fixed_pgm_foreground_rebuilds),
+        cell(r.resources.cpu_user_ms),cell(r.resources.cpu_system_ms),cell(r.resources.cpu_total_ms),cell(cpu_percent),cell(r.resources.working_set_start_bytes),cell(r.resources.working_set_end_bytes),cell(r.resources.peak_working_set_bytes),
+        cell(r.resources.private_commit_start_bytes),cell(r.resources.private_commit_end_bytes),r.resources.status,
+        cell(r.foreground_resources.cpu_user_ms),cell(r.foreground_resources.cpu_system_ms),cell(r.foreground_resources.cpu_total_ms),cell(foreground_percent),
+        cell(r.dispatcher_runtime_ns),cell(r.dispatcher_sleep_section_ns),cell(r.dispatcher_nonwait_wall_ns),cell(r.final_active_mutation_sequence),cell(r.expected_active_mutation_sequence)});
+    files[1] << meta_header << ",Definition,SampleCount,MeanNs,P50Ns,P95Ns,P99Ns,MaximumNs\n";
+    for (const auto& item : std::array<std::pair<const char*, const LatencySummary*>,5>{{{"SchedulerLateness",&r.scheduler_lateness},{"QueueDelay",&r.queue_delay},{"QueueWaitAfterDispatch",&r.queue_wait},{"ServiceLatency",&r.service_latency},{"ResponseLatency",&r.response_latency}}}) {
+        const auto& s = *item.second;
+        emit(files[1],r,{item.first,cell(s.samples),r.options.latency_sampling ? cell(s.average_nanoseconds) : "",r.options.latency_sampling ? cell(s.p50_nanoseconds) : "",r.options.latency_sampling ? cell(s.p95_nanoseconds) : "",r.options.latency_sampling ? cell(s.p99_nanoseconds) : "",r.options.latency_sampling ? cell(s.maximum_nanoseconds) : ""});
+    }
+    files[2] << meta_header << ",OperationId,Client,Executions,ScheduledNs,DispatchNs,ActualStartNs,CompletionNs,MutationCompletionNs,SchedulerLatenessNs,QueueDelayNs,QueueWaitNs,ServiceLatencyNs,ResponseLatencyNs,NewKeyInsert,Overwrite,SuccessfulDelete,FailedDelete,ReinsertAfterDelete\n";
+    for (const auto& s : r.samples) {
+        if (!r.options.latency_sampling || !r.options.operation_csv) continue; // Samples remain in memory when CSV is disabled.
+        emit(files[2],r,{cell(s.id),cell(s.client),cell(static_cast<unsigned>(s.executions)),cell(s.scheduled_ns),cell(s.dispatch_ns),cell(s.start_ns),cell(s.completion_ns),
+            s.new_key_insert || s.overwrite || s.successful_delete || s.failed_delete ? cell(s.mutation_ns) : "",cell(s.dispatch_ns-s.scheduled_ns),cell(s.start_ns-s.scheduled_ns),cell(s.start_ns-s.dispatch_ns),cell(s.completion_ns-s.start_ns),cell(s.completion_ns-s.scheduled_ns),
+            cell(s.new_key_insert),cell(s.overwrite),cell(s.successful_delete),cell(s.failed_delete),cell(s.reinsert)});
+    }
+    files[3] << meta_header << ",IntervalStartNs,IntervalEndNs,PartialInterval,ScheduledCount,DispatchedCount,AdmittedCount,CompletedCount,SuccessfulMutations,ReplayApplications,LambdaMutationsPerSecond,MuApplicationsPerSecond,NewKeyInserts,Overwrites,SuccessfulDeletes,FailedDeletes,Reinserts,OfferedNotAdmitted,DispatchedNotStarted,ActiveRequests,StatusNominalEndNs,StatusReadStartNs,StatusReadEndNs,StatusObservationLatenessNs,ObservedMigrationOrdinal,MigrationStage,SourceSequence,CandidateSequence,SequenceLag,MaximumObservedSequenceLag,PendingEntries,PendingEstimatedBytes,DetachedRetainedEntries,DetachedUnappliedEntries,DetachedEstimatedBytes,ModelPrepareCumulativeNs,CandidatePgmRebuildCount,ActiveMutationSequence\n";
+    for (const auto& w : r.windows) {
+        std::vector<std::string> fields{cell(w.start_ns),cell(w.end_ns),cell(w.partial),cell(w.scheduled),cell(w.dispatched),cell(w.admitted),cell(w.completed),cell(w.successful_mutations),cell(w.replayed),cell(w.lambda),cell(w.mu),
+            cell(w.inserts),cell(w.overwrites),cell(w.deletes),cell(w.failed_deletes),cell(w.reinserts),cell(w.offered_backlog),cell(w.dispatched_queue),cell(w.active_requests)};
+        if (w.observation) {
+            const auto& p = *w.observation; const auto& s = p.status;
+            fields.insert(fields.end(),{cell(p.nominal_end_ns),cell(p.read_start_ns),cell(p.read_end_ns),cell(p.read_end_ns-p.nominal_end_ns),cell(p.generation),migration_state_name(s.state),
+                cell(s.source_sequence),cell(s.candidate_sequence),cell(s.sequence_lag),cell(s.maximum_observed_sequence_lag),cell(s.pending_mutations),cell(s.log_current_estimated_bytes-s.in_flight_replay_estimated_bytes),
+                cell(s.in_flight_replay_entries),cell(s.in_flight_replay_unapplied),cell(s.in_flight_replay_estimated_bytes),s.target == IndexChoice::PGM ? cell(s.model_prepare_time.count()) : "",cell(s.candidate_pgm_model_rebuild_count),cell(p.active_mutation_sequence)});
+        } else fields.resize(fields.size()+18);
+        emit(files[3],r,std::move(fields));
+    }
+    files[4] << meta_header << ",MigrationOrdinal,StartObservedNs,TerminalObservedNs,State,Reason,SourceFamily,TargetFamily,SnapshotSequence,CandidateSequence,CutoverSequence,SourceSequence,FinalSequenceLag,MaximumObservedSequenceLag,CapturedMutations,ReplayedMutations,MaximumPendingEntries,PeakRetainedLogEntries,PeakRetainedLogEstimatedBytes,SnapshotNs,BuildNs,ActiveReplayNs,CatchupWallNs,ModelPrepareNs,GateWaitNs,CutoverNs,ReaderDrainNs,ReclamationNs,TemporaryStateClearNs,MigrationTotalNs,CandidatePgmRebuildCount,ReadyDwellNs,CancelledCandidateDestructionNs\n";
+    for (const auto& m : r.migrations) {
+        const auto& s = m.status;
+        emit(files[4],r,{cell(m.generation),cell(m.start_observed_ns),cell(m.terminal_observed_ns),migration_state_name(s.state),s.reason,to_string(s.source),to_string(s.target),cell(s.snapshot_sequence),cell(s.candidate_sequence),cell(s.cutover_sequence),cell(s.source_sequence),cell(s.sequence_lag),cell(s.maximum_observed_sequence_lag),
+            cell(s.captured_mutations),cell(s.replayed_mutations),cell(s.maximum_backlog),cell(s.log_peak_entries),cell(s.log_peak_estimated_bytes),cell(s.snapshot_time.count()),cell(s.build_time.count()),cell(s.replay_time.count()),s.catchup_wall_time ? cell(s.catchup_wall_time->count()) : "",s.target == IndexChoice::PGM ? cell(s.model_prepare_time.count()) : "",cell(s.cutover_lock_wait.count()),cell(s.cutover_time.count()),cell(s.reader_drain_time.count()),cell(s.reclamation_time.count()),cell(s.temporary_state_clear_time.count()),cell(s.total_time.count()),cell(s.candidate_pgm_model_rebuild_count),"",""});
+    }
+    files[5] << meta_header << ",ObservationNumber,WindowNumber,ActiveFamily,Recommendation,Action,Reason\n";
+    for (const auto& d : r.decisions) emit(files[5],r,{cell(d.operation_number),cell(d.window_number),to_string(d.active_family),cell(static_cast<int>(d.recommendation)),cell(static_cast<int>(d.action)),d.reason});
+    files[6] << meta_header << ",ApplyObservedNs,ObservedMigrationOrdinal,MutationSequence\n";
+    for (const auto& event : r.replay_events) emit(files[6],r,{cell(event.time_ns),cell(event.generation),cell(event.sequence)});
+    for (auto& f : files) { f.flush(); if (!f) throw std::runtime_error("Performance CSV write failed"); }
+}
