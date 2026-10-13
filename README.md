@@ -122,6 +122,14 @@ are smoke measurements, not publication-ready performance results. The protocol,
 API contract, tests and current limitations are documented in
 [`docs/ONLINE_MIGRATION.md`](docs/ONLINE_MIGRATION.md).
 
+An optional `OnlineMigrationController` observes completed request types and uses
+a deterministic B+Tree/PGM/Hold policy to start migration or request cancellation
+on reversal. It synchronizes its private workload analyzer and applies window,
+persistence and cooldown rules. The core and manual migration APIs are unchanged.
+See [`docs/ONLINE_CONTROL.md`](docs/ONLINE_CONTROL.md) for the exact thresholds,
+composition API, concurrency contract and decision events. This controller is
+not a statistical drift detector or a performance result.
+
 ## Workload Generation
 
 [`DatasetGenerator`](src/benchmark/DatasetGenerator.h) creates deterministic integer-key datasets:
@@ -271,9 +279,9 @@ expression exactly once and exits with a diagnostic on failure, including in
 Release builds with `NDEBUG`. Standard `assert` must not be used for test
 expectations: it can silently remove checks and operations from Release tests.
 
-The suite includes eleven project test executables and two checks of the test
-helper, including differential index-contract and online migration tests. The
-helper is compiled with `NDEBUG` in every configuration. Its failure
+The suite includes twelve project test executables and two checks of the test
+helper, including differential index-contract, online migration and workload
+controller tests. The helper is compiled with `NDEBUG` in every configuration. Its failure
 test requires a deliberately false expectation to exit with status 1 and report
 the expression and source location; an unrelated crash is not accepted.
 

@@ -1,0 +1,393 @@
+#include "TestCheck.h"
+#include "../src/adaptive/OnlineMigrationController.h"
+
+#include <atomic>
+#include <condition_variable>
+#include <stdexcept>
+#include <thread>
+
+using namespace std::chrono_literals;
+
+struct Pause {
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool reached = false, released = false;
+    void stop() {
+        std::unique_lock<std::mutex> lock(mutex);
+        reached = true;
+        changed.notify_all();
+        CHECK(changed.wait_for(lock, 5s, [this] { return released; }));
+    }
+    void wait() {
+        std::unique_lock<std::mutex> lock(mutex);
+        CHECK(changed.wait_for(lock, 5s, [this] { return reached; }));
+    }
+    void resume() {
+        std::lock_guard<std::mutex> lock(mutex);
+        released = true;
+        changed.notify_all();
+    }
+};
+
+OnlineControllerOptions immediate() {
+    OnlineControllerOptions options;
+    options.window_size = 4;
+    options.persistence_windows = 1;
+    options.cooldown_windows = 0;
+    return options;
+}
+void observe_window(OnlineMigrationController& controller, OperationType operation) {
+    for (int count = 0; count < 4; ++count) controller.observe(operation);
+}
+OperationType prefers(IndexChoice family) {
+    return family == IndexChoice::PGM ? OperationType::PointLookup : OperationType::Insert;
+}
+IndexChoice opposite(IndexChoice family) {
+    return family == IndexChoice::PGM ? IndexChoice::BPlusTree : IndexChoice::PGM;
+}
+void populate(OnlineAdaptiveIndex& index, int count = 8) {
+    for (int key = 0; key < count; ++key) index.insert(key, "seed");
+}
+void complete(OnlineAdaptiveIndex& index, IndexChoice expected) {
+    CHECK(index.wait_for_migration(5s));
+    CHECK(index.migration_status().state == MigrationState::Completed);
+    CHECK(index.current_choice() == expected);
+}
+
+void test_stable_read_workload() {
+    OnlineAdaptiveIndex index;
+    populate(index);
+    auto options = immediate();
+    options.persistence_windows = 2;
+    OnlineMigrationController controller(index, options);
+    for (int count = 0; count < 3; ++count) controller.observe(OperationType::PointLookup);
+    CHECK(controller.decision_events().empty());
+    CHECK(controller.current_window().total_operations == 3);
+    controller.observe(OperationType::PointLookup);
+    CHECK(controller.decision_events().back().action == OnlineMigrationAction::NoAction);
+    observe_window(controller, OperationType::PointLookup);
+    const auto events = controller.decision_events();
+    CHECK(events.size() == 2);
+    CHECK(events[1].action == OnlineMigrationAction::StartMigration);
+    CHECK(events[1].recommendation == OnlineFamilyRecommendation::PGM);
+    CHECK(events[1].active_family == IndexChoice::BPlusTree);
+    CHECK(events[1].migration_state == MigrationState::Idle);
+    CHECK(!events[1].migration_target);
+    CHECK(events[1].window_number == 2 && events[1].operation_number == 8);
+    CHECK(events[1].workload.point_lookups == 4);
+    CHECK(events[1].workload.point_lookup_ratio == 1.0);
+    CHECK(controller.current_window().total_operations == 0);
+    complete(index, IndexChoice::PGM);
+    CHECK(index.find(0).value() == "seed");
+}
+
+void test_write_and_range_workloads() {
+    for (auto operation : {OperationType::Insert, OperationType::RangeQuery}) {
+        OnlineAdaptiveIndex index(IndexChoice::PGM);
+        populate(index);
+        OnlineMigrationController controller(index, immediate());
+        for (int count = 0; count < 4; ++count) {
+            if (operation == OperationType::Insert) index.insert(0, "updated");
+            else CHECK(index.range(0, 7).size() == 8);
+            controller.observe(operation);
+        }
+        const auto event = controller.decision_events().back();
+        CHECK(event.recommendation == OnlineFamilyRecommendation::BPlusTree);
+        CHECK(event.action == OnlineMigrationAction::StartMigration);
+        CHECK(event.active_family == IndexChoice::PGM);
+        complete(index, IndexChoice::BPlusTree);
+        CHECK(index.find(0).value() == (operation == OperationType::Insert ? "updated" : "seed"));
+    }
+}
+
+void test_reversal_and_duplicate_cancellation() {
+    for (auto source : {IndexChoice::BPlusTree, IndexChoice::PGM}) {
+        Pause build;
+        bool paused = false;
+        OnlineMigrationOptions migration;
+        migration.on_build_progress = [&](std::size_t count) {
+            if (!paused && count > 0 && count < 600) { paused = true; build.stop(); }
+        };
+        OnlineAdaptiveIndex index(source, migration);
+        populate(index, 600);
+        auto options = immediate();
+        options.cooldown_windows = 20;
+        std::atomic<unsigned> cancellations{0};
+        options.on_before_action = [&](OnlineMigrationAction action) {
+            if (action == OnlineMigrationAction::RequestCancellation) ++cancellations;
+        };
+        OnlineMigrationController controller(index, options);
+        observe_window(controller, prefers(opposite(source)));
+        build.wait();
+        observe_window(controller, prefers(source));
+        observe_window(controller, prefers(source));
+        const auto events = controller.decision_events();
+        CHECK(events.size() == 3);
+        CHECK(events[1].action == OnlineMigrationAction::RequestCancellation);
+        CHECK(events[1].active_family == source);
+        CHECK(events[1].migration_state == MigrationState::Building);
+        CHECK(events[1].migration_target.value() == opposite(source));
+        CHECK(events[2].action == OnlineMigrationAction::SuppressedByLifecycle);
+        CHECK(events[2].reason == "cancellation already requested");
+        CHECK(cancellations.load() == 1);
+        index.insert(1, "live-write");
+        build.resume();
+        CHECK(index.wait_for_migration(5s));
+        CHECK(index.migration_status().state == MigrationState::Cancelled);
+        CHECK(index.current_choice() == source);
+        CHECK(index.find(1).value() == "live-write");
+        CHECK(index.size() == 600);
+    }
+}
+
+void test_equivalent_preference_does_not_restart() {
+    Pause build;
+    OnlineMigrationOptions migration;
+    migration.on_stage = [&](MigrationState state) {
+        if (state == MigrationState::Building) build.stop();
+    };
+    OnlineAdaptiveIndex index(IndexChoice::BPlusTree, migration);
+    populate(index);
+    auto options = immediate();
+    std::atomic<unsigned> starts{0};
+    options.on_before_action = [&](OnlineMigrationAction action) {
+        if (action == OnlineMigrationAction::StartMigration) ++starts;
+    };
+    OnlineMigrationController controller(index, options);
+    observe_window(controller, OperationType::PointLookup);
+    build.wait();
+    observe_window(controller, OperationType::PointLookup);
+    observe_window(controller, OperationType::PointLookup);
+    const auto events = controller.decision_events();
+    CHECK(starts.load() == 1);
+    CHECK(events[1].action == OnlineMigrationAction::SuppressedByLifecycle);
+    CHECK(events[2].action == OnlineMigrationAction::SuppressedByLifecycle);
+    CHECK(events[2].reason == "equivalent migration already active");
+    build.resume();
+    complete(index, IndexChoice::PGM);
+}
+
+void hold_window(OnlineMigrationController& controller) {
+    controller.observe(OperationType::PointLookup);
+    controller.observe(OperationType::PointLookup);
+    controller.observe(OperationType::RangeQuery);
+    controller.observe(OperationType::RangeQuery);
+}
+void test_hold_and_manual_api() {
+    Pause build;
+    bool paused = false;
+    OnlineMigrationOptions migration;
+    migration.on_stage = [&](MigrationState state) {
+        if (!paused && state == MigrationState::Building) { paused = true; build.stop(); }
+    };
+    OnlineAdaptiveIndex index(IndexChoice::BPlusTree, migration);
+    populate(index);
+    OnlineMigrationController controller(index, immediate());
+    hold_window(controller);
+    auto event = controller.decision_events().back();
+    CHECK(event.recommendation == OnlineFamilyRecommendation::Hold);
+    CHECK(event.action == OnlineMigrationAction::NoAction);
+    CHECK(event.workload.point_lookups == 2 && event.workload.range_queries == 2);
+    CHECK(index.migration_status().state == MigrationState::Idle);
+    CHECK(index.start_migration(IndexChoice::PGM)); // Controller is optional, manual API unchanged.
+    build.wait();
+    hold_window(controller);
+    event = controller.decision_events().back();
+    CHECK(event.action == OnlineMigrationAction::NoAction);
+    CHECK(event.migration_target.value() == IndexChoice::PGM);
+    CHECK(index.cancel_migration());
+    build.resume();
+    CHECK(index.wait_for_migration(5s));
+    CHECK(index.migration_status().state == MigrationState::Cancelled);
+    CHECK(index.start_migration(IndexChoice::PGM));
+    complete(index, IndexChoice::PGM);
+    CHECK(controller.decision_events().size() == 2);
+}
+
+void test_persistence_and_cooldown() {
+    OnlineAdaptiveIndex index;
+    populate(index);
+    auto options = immediate();
+    options.persistence_windows = 2;
+    options.cooldown_windows = 4;
+    OnlineMigrationController controller(index, options);
+    observe_window(controller, OperationType::PointLookup); // Noisy single window.
+    hold_window(controller); // Breaks consecutive preference.
+    observe_window(controller, OperationType::PointLookup);
+    CHECK(index.migration_status().state == MigrationState::Idle);
+    observe_window(controller, OperationType::PointLookup); // Window four starts.
+    complete(index, IndexChoice::PGM);
+    observe_window(controller, OperationType::Insert); // Persistence not met.
+    observe_window(controller, OperationType::Insert); // Persistence met, cooldown not met.
+    observe_window(controller, OperationType::Insert);
+    auto events = controller.decision_events();
+    CHECK(events[0].action == OnlineMigrationAction::NoAction);
+    CHECK(events[2].action == OnlineMigrationAction::NoAction);
+    CHECK(events[3].action == OnlineMigrationAction::StartMigration);
+    CHECK(events[4].reason == "preference persistence not met");
+    CHECK(events[5].action == OnlineMigrationAction::SuppressedByCooldown);
+    CHECK(events[6].action == OnlineMigrationAction::SuppressedByCooldown);
+    observe_window(controller, OperationType::Insert); // Four-window separation.
+    complete(index, IndexChoice::BPlusTree);
+    events = controller.decision_events();
+    CHECK(events.size() == 8);
+    CHECK(events[7].action == OnlineMigrationAction::StartMigration);
+    for (std::size_t position = 0; position < events.size(); ++position) {
+        CHECK(events[position].window_number == position + 1);
+        CHECK(events[position].operation_number == (position + 1) * 4);
+    }
+}
+
+void test_cancellation_loses_publication_race() {
+    for (auto source : {IndexChoice::BPlusTree, IndexChoice::PGM}) {
+        Pause ready, cancelling, drain;
+        bool ready_once = false, drain_once = false;
+        OnlineMigrationOptions migration;
+        migration.on_stage = [&](MigrationState state) {
+            if (!ready_once && state == MigrationState::ReadyToCutover) {
+                ready_once = true; ready.stop();
+            }
+            if (!drain_once && state == MigrationState::DrainingOldReaders) {
+                drain_once = true; drain.stop();
+            }
+        };
+        OnlineAdaptiveIndex index(source, migration);
+        populate(index);
+        std::optional<OnlineAdaptiveIndex::ReadLease> old(index.acquire_read());
+        auto options = immediate();
+        options.on_before_action = [&](OnlineMigrationAction action) {
+            if (action == OnlineMigrationAction::RequestCancellation) cancelling.stop();
+        };
+        OnlineMigrationController controller(index, options);
+        observe_window(controller, prefers(opposite(source)));
+        ready.wait();
+        std::thread observer([&] { observe_window(controller, prefers(source)); });
+        cancelling.wait(); // Controller observed pre-publication state; API call not yet made.
+        ready.resume();
+        drain.wait(); // Publication wins before cancel_migration acquires the gate.
+        CHECK(index.current_choice() == opposite(source));
+        CHECK(index.migration_status().cutover_committed);
+        cancelling.resume();
+        observer.join();
+        const auto event = controller.decision_events().back();
+        CHECK(event.action == OnlineMigrationAction::SuppressedByLifecycle);
+        CHECK(event.reason == "cancellation lost lifecycle/publication race; no rollback");
+        CHECK(index.current_choice() == opposite(source));
+        index.insert(9, "committed-live-write");
+        CHECK(!old->find(9));
+        observe_window(controller, prefers(source)); // Still draining: no reverse start yet.
+        CHECK(controller.decision_events().back().action == OnlineMigrationAction::SuppressedByLifecycle);
+        CHECK(controller.decision_events().back().cutover_committed);
+        old.reset();
+        drain.resume();
+        complete(index, opposite(source));
+        observe_window(controller, prefers(source));
+        CHECK(controller.decision_events().back().action == OnlineMigrationAction::StartMigration);
+        complete(index, source);
+        CHECK(index.find(9).value() == "committed-live-write");
+    }
+}
+
+void test_repeated_real_workload_phases() {
+    OnlineAdaptiveIndex index;
+    populate(index, 4);
+    OnlineMigrationController controller(index, immediate());
+    for (int key = 0; key < 4; ++key) {
+        CHECK(index.find(key).value() == "seed");
+        controller.observe(OperationType::PointLookup);
+    }
+    complete(index, IndexChoice::PGM);
+    for (int key = 0; key < 4; ++key) {
+        index.insert(key, "updated");
+        controller.observe(OperationType::Insert);
+    }
+    complete(index, IndexChoice::BPlusTree);
+    const auto events = controller.decision_events();
+    CHECK(events.size() == 2);
+    CHECK(events[0].active_family == IndexChoice::BPlusTree);
+    CHECK(events[0].recommendation == OnlineFamilyRecommendation::PGM);
+    CHECK(events[1].active_family == IndexChoice::PGM);
+    CHECK(events[1].recommendation == OnlineFamilyRecommendation::BPlusTree);
+    for (std::size_t position = 0; position < events.size(); ++position) {
+        CHECK(events[position].action == OnlineMigrationAction::StartMigration);
+        CHECK(events[position].window_number == position + 1);
+        CHECK(events[position].operation_number == (position + 1) * 4);
+        CHECK(!events[position].migration_target);
+        CHECK(!events[position].reason.empty());
+    }
+    CHECK(index.range(0, 3) == (std::vector<Index::Entry>{{0,"updated"},{1,"updated"},{2,"updated"},{3,"updated"}}));
+}
+
+void test_policy_boundaries_and_options() {
+    const auto policy = [](std::size_t points, std::size_t ranges, std::size_t writes) {
+        WorkloadSnapshot snapshot;
+        snapshot.point_lookups = points;
+        snapshot.range_queries = ranges;
+        snapshot.inserts = writes;
+        snapshot.total_operations = points + ranges + writes;
+        return OnlineMigrationController::recommend(snapshot);
+    };
+    CHECK(policy(0, 0, 0) == OnlineFamilyRecommendation::Hold);
+    CHECK(policy(80, 18, 2) == OnlineFamilyRecommendation::PGM);
+    CHECK(policy(80, 17, 3) == OnlineFamilyRecommendation::Hold);
+    CHECK(policy(79, 21, 0) == OnlineFamilyRecommendation::Hold);
+    CHECK(policy(90, 0, 10) == OnlineFamilyRecommendation::BPlusTree);
+    CHECK(policy(91, 0, 9) == OnlineFamilyRecommendation::Hold);
+    CHECK(policy(40, 60, 0) == OnlineFamilyRecommendation::BPlusTree);
+    CHECK(policy(50, 50, 0) == OnlineFamilyRecommendation::Hold);
+    OnlineAdaptiveIndex index;
+    for (bool invalid_window : {true, false}) {
+        auto options = immediate();
+        if (invalid_window) options.window_size = 0;
+        else options.persistence_windows = 0;
+        bool rejected = false;
+        try { OnlineMigrationController invalid(index, options); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        CHECK(rejected);
+    }
+}
+
+void test_concurrent_observations() {
+    OnlineAdaptiveIndex index(IndexChoice::PGM);
+    populate(index);
+    auto options = immediate();
+    options.window_size = 8;
+    OnlineMigrationController controller(index, options);
+    std::vector<std::thread> clients;
+    for (int client = 0; client < 4; ++client) {
+        clients.emplace_back([&] {
+            for (int count = 0; count < 64; ++count) {
+                CHECK(index.find(0).value() == "seed");
+                controller.observe(OperationType::PointLookup);
+                if (count % 8 == 0) {
+                    CHECK(controller.current_window().total_operations < 8);
+                    CHECK(controller.decision_events().size() <= 32);
+                }
+            }
+        });
+    }
+    for (auto& client : clients) client.join();
+    const auto events = controller.decision_events();
+    CHECK(events.size() == 32);
+    CHECK(controller.current_window().total_operations == 0);
+    for (std::size_t position = 0; position < events.size(); ++position) {
+        CHECK(events[position].window_number == position + 1);
+        CHECK(events[position].operation_number == (position + 1) * 8);
+        CHECK(events[position].workload.point_lookups == 8);
+        CHECK(events[position].action == OnlineMigrationAction::NoAction);
+    }
+    CHECK(index.migration_status().state == MigrationState::Idle);
+}
+
+int main() {
+    test_stable_read_workload();
+    test_write_and_range_workloads();
+    test_reversal_and_duplicate_cancellation();
+    test_equivalent_preference_does_not_restart();
+    test_hold_and_manual_api();
+    test_persistence_and_cooldown();
+    test_cancellation_loses_publication_race();
+    test_repeated_real_workload_phases();
+    test_policy_boundaries_and_options();
+    test_concurrent_observations();
+}

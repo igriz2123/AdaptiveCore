@@ -22,6 +22,16 @@ add_library(AdaptiveCoreOnline STATIC
 )
 target_link_libraries(AdaptiveCoreOnline PUBLIC Threads::Threads)
 
+add_library(AdaptiveCoreOnlineControl STATIC
+    src/adaptive/OnlineMigrationController.cpp
+    src/adaptive/WorkloadAnalyzer.cpp
+)
+target_link_libraries(AdaptiveCoreOnlineControl PUBLIC AdaptiveCoreOnline)
+
+add_executable(OnlineMigrationControllerTests tests/OnlineMigrationControllerTests.cpp)
+target_link_libraries(OnlineMigrationControllerTests PRIVATE AdaptiveCoreOnlineControl)
+add_test(NAME OnlineMigrationControllerTests COMMAND OnlineMigrationControllerTests)
+
 add_executable(IndexContractTests
     tests/IndexContractTests.cpp
     src/index/HashIndex.cpp

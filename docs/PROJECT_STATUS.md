@@ -124,3 +124,31 @@ and Ninja 1.13.2:
 The four functions were added to the existing `OnlineMigrationTests` executable;
 the number of registered CTest checks remains thirteen. Suite durations are
 validation runtimes, not index-performance measurements.
+
+## Workload-driven online control — 2026-10-13
+
+An optional `OnlineMigrationController` now connects synchronized operation-count
+observations to the existing start/cancel APIs. Its binary B+Tree/PGM/Hold policy,
+window/persistence/cooldown rules and event semantics are in [ONLINE_CONTROL.md](ONLINE_CONTROL.md).
+The analyzer is reused behind a controller mutex. The synchronous baseline,
+three-way policy, concrete indexes and migration core are unchanged.
+
+New deterministic controller tests cover read and write/range preferences,
+pre-cutover reversal, duplicate-command suppression, Hold, start stability,
+publication winning a cancellation race, subsequent reverse migration and
+repeated real request phases. Boundary-policy and concurrent-observer tests
+also cover the reused observation path. No performance experiment is included.
+
+Validation on Windows/MinGW GCC 15.2.0:
+
+- Root Release configuration/build succeeded; full CTest passed **14/14** in
+  9.40 seconds.
+- Documented Debug preset configuration/build succeeded; full CTest passed
+  **14/14** in 76.58 seconds.
+- The thirteen previous checks remain registered; one controller executable
+  contributes the new check. Existing migration tests are unchanged.
+
+These are validation durations. No throughput, latency-benefit or cancellation-
+efficiency measurement is claimed. The controller requires explicit observations
+and coordinated ownership of lifecycle commands; its policy thresholds are an
+initial heuristic, with concurrency schedule and event-history limits documented.
