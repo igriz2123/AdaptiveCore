@@ -126,7 +126,11 @@ Window cumulative counts expose:
 Online status is periodically sampled for source/candidate sequences, sequence lag,
 pending and detached records/estimated bytes, stage, preparation cumulative time
 and candidate model count. Actual read start/end and observation lateness are
-recorded. A delayed observation is not a reconstructed historical endpoint. The
+recorded. Schema3 buckets state by actual read end, exports observation count and
+first/last read coverage, and retains every raw read in performance_observations.csv.
+The independent zero-spin high-resolution observer skips missed deadlines; no
+catch-up polling, interpolation or carry-forward. A delayed observation is not a
+reconstructed historical endpoint. The
 observed migration ordinal is callback-derived and is not a core generation/epoch.
 Missing endpoint observations remain blank; short migrations may finish between
 polls. SourceSequence has the existing capture-boundary/frozen-terminal semantics;
@@ -174,12 +178,18 @@ including prepared oracle/trace/sample buffers, never index memory.
 
 ## Outputs and reproducibility
 
-One executable invocation is one run. Seven new files are written only after timing:
+One executable invocation is one run. Eight files are written only after timing:
 performance_run.csv, performance_latency.csv, performance_operations.csv,
 performance_windows.csv, performance_migrations.csv, performance_controller.csv,
-performance_replay.csv. Existing checked CSVs remain unchanged. Every row records
+performance_replay.csv, performance_observations.csv. Existing checked CSVs remain unchanged. Every row records
 seed/fingerprint, backend, arrival/control mode, clients, rate, spin, sampling flags,
 window size, source label, repetition/order, compiler and core options.
+Schema3 also records publication hook bounds, last successful write return/planned
+arrival/dispatch, cumulative exact event counts and target construction strategy.
+See [PRE_SWEEP_TELEMETRY_RESULTS.md](PRE_SWEEP_TELEMETRY_RESULTS.md) for the selected
+10ms window, outcome/coverage rules and proposed primary manifest. Earlier saved
+schemas remain readable; the new offline manual-migration trajectory analyzer needs
+schema3 raw observations and does not reinterpret old nominal bins as exact state.
 
 scripts/run_performance_cases.py executes a supplied JSON plan serially using argument
 arrays, shell=False, fresh output directories and child exit-status manifests. It

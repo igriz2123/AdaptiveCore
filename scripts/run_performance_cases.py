@@ -75,6 +75,27 @@ def read_result(directory):
         fields.append("AdmittedCount")
     if windows and any(sum(int(w[field]) for w in windows) != int(run["Operations"]) for field in fields):
         raise ValueError("Window operation counts do not conserve trace")
+    if run.get("PerformanceSchemaVersion")=="3":
+        with (directory/"performance_observations.csv").open(newline="",encoding="utf-8") as stream:
+            observations=list(csv.DictReader(stream))
+        width=int(run["TelemetryWindowNs"])
+        expected=[0]*len(windows)
+        previous=-1
+        for observation in observations:
+            start,end=int(observation["StatusReadStartNs"]),int(observation["StatusReadEndNs"])
+            if start<0 or end<start or end<previous or end//width>=len(windows):
+                raise ValueError("Invalid observation read span/bucket")
+            previous=end;expected[end//width]+=1
+        cumulative_mutations=cumulative_replay=0
+        for window,count in zip(windows,expected):
+            cumulative_mutations+=int(window["SuccessfulMutations"])
+            cumulative_replay+=int(window["ReplayApplications"])
+            if int(window["ObservationCount"])!=count or window["StateCoverage"]!=("Observed" if count else "Missing"):
+                raise ValueError("Observation coverage mismatch")
+            if int(window["CumulativeSuccessfulMutations"])!=cumulative_mutations or int(window["CumulativeReplayApplications"])!=cumulative_replay:
+                raise ValueError("Cumulative event count mismatch")
+            if not count and any(window[k] for k in ("SequenceLag","SourceSequence","CandidateSequence")):
+                raise ValueError("Missing observation fabricated a sequence state")
     return {"run": run, "latencies": latencies, "windows": windows}
 
 

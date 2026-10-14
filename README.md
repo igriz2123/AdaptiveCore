@@ -485,4 +485,8 @@ Generated build files, executables, and benchmark result CSV files are ignored b
 
 Research workloads, profiles and controlled pilots are documented in
 [RESEARCH_WORKLOADS.md](docs/RESEARCH_WORKLOADS.md). Measured pre-sweep results and
-the unexecuted final matrix are in [RESEARCH_PILOT_RESULTS.md](docs/RESEARCH_PILOT_RESULTS.md).
+the prior unexecuted matrix are in [RESEARCH_PILOT_RESULTS.md](docs/RESEARCH_PILOT_RESULTS.md).
+The current telemetry semantics,10ms calibration,reverse pressure results and
+720-run proposed primary manifest are in
+[PRE_SWEEP_TELEMETRY_RESULTS.md](docs/PRE_SWEEP_TELEMETRY_RESULTS.md).
+The current manifest is `configs/research_final_manifest.json`; it has not been executed.

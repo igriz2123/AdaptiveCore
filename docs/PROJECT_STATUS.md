@@ -2,6 +2,25 @@
 
 Updated: 2026-10-14
 
+## Final pre-sweep telemetry and matrix
+
+Schema3 records raw status read spans and per-window coverage; delayed observations
+are bucketed by actual read end and missed polling deadlines are skipped using a
+separate zero-spin high-resolution timer. Freeze10ms common windows and conservative
+publication/load outcome classification. Existing core/controller/native/generator
+semantics remain unchanged.145 bounded pilot children passed exact-state validation.
+The two-second new-insert pilot naturally reached backlog cancellation; write-only
+reverse diagnostics converged through800k offered mutations/s without identifying
+a capacity threshold. Short migration trajectories remain unavailable.
+
+Current proposed manifest: configs/research_final_manifest.json,720 primary runs
+(G2=80,G4=400,G5=240),20 paired seeds, independent two-second G5 offered exposure.
+This supersedes the preserved880-run proposal. Estimated execution15.4min, with
+19.2min planning reserve; not a measured final sweep. Full Release22/22 (13.55s)
+and Debug22/22 (98.73s) passed; final helper-only checks also run after reporting
+changes. See [PRE_SWEEP_TELEMETRY_RESULTS.md](PRE_SWEEP_TELEMETRY_RESULTS.md).
+Final sweeps remain unexecuted and coverage/scheduler claims launch-gated.
+
 ## Research workload freeze and pre-sweep pilots
 
 Numeric workload specifications, deterministic per-client mutation ownership,

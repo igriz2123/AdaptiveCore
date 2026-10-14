@@ -83,9 +83,10 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     std::atomic<std::uint64_t> generation{0};
     std::atomic<bool> stop{false};
     std::exception_ptr error;
-    std::mutex error_mutex, event_mutex, backend_mutex, writer_mutex, start_mutex, observer_mutex;
-    std::condition_variable start_changed, observer_changed;
-    bool go = false, observer_stop = false;
+    std::mutex error_mutex, event_mutex, backend_mutex, writer_mutex, start_mutex;
+    std::condition_variable start_changed;
+    bool go = false;
+    std::atomic<bool> observer_stop{false};
     ProcessResourceSample foreground_resource_start;
     auto origin = Clock::now();
     std::unique_ptr<Index> native;
@@ -111,6 +112,15 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
                 const auto ordinal = ++generation;
                 std::lock_guard<std::mutex> lock(event_mutex);
                 result.migrations.push_back({ordinal, since(origin), 0, status});
+            }
+            if (stage == MigrationState::ReadyToCutover || stage == MigrationState::DrainingOldReaders) {
+                const auto observed = since(origin);
+                std::lock_guard<std::mutex> lock(event_mutex);
+                if (!result.migrations.empty()) {
+                    auto& record = result.migrations.back();
+                    if (stage == MigrationState::ReadyToCutover) record.ready_observed_ns = observed;
+                    else record.publication_observed_ns = observed;
+                }
             }
             if (stage_hook) stage_hook(stage);
         };
@@ -204,8 +214,8 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     };
     const auto join_workers = [&] { for (auto& worker : workers) if (worker.joinable()) worker.join(); };
     const auto join_observer = [&] {
-        { std::lock_guard<std::mutex> lock(observer_mutex); observer_stop = true; }
-        observer_changed.notify_all(); if (observer.joinable()) observer.join();
+        observer_stop.store(true);
+        if (observer.joinable()) observer.join();
     };
     try {
         if (options.arrival != ArrivalMode::Direct) {
@@ -232,14 +242,18 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
             try {
                 { std::unique_lock<std::mutex> lock(start_mutex); start_changed.wait(lock, [&] { return go || stop.load(); }); }
                 const auto width = std::chrono::duration_cast<std::chrono::nanoseconds>(options.telemetry_window).count();
-                for (std::int64_t end = width; !stop.load(); end += width) {
-                    { std::unique_lock<std::mutex> lock(observer_mutex);
-                      if (observer_changed.wait_until(lock, origin + std::chrono::nanoseconds(end), [&] { return observer_stop; })) break; }
+                ArrivalScheduler observation_timer(std::chrono::microseconds(0));
+                result.observer_mechanism = observation_timer.mechanism();
+                for (std::int64_t end = width; !stop.load() && !observer_stop.load();) {
+                    observation_timer.wait_until(origin + std::chrono::nanoseconds(end), &observer_stop);
+                    if (observer_stop.load() || stop.load()) break;
                     PerformanceStatusSample sample;
                     sample.nominal_end_ns = end; sample.read_start_ns = since(origin);
                     sample.status = online->migration_status(); sample.generation = generation.load();
                     sample.active_mutation_sequence = online->mutation_sequence();
                     sample.read_end_ns = since(origin); result.observations.push_back(std::move(sample));
+                    // Skip missed deadlines; never fabricate catch-up observations.
+                    end = (since(origin) / width + 1) * width;
                 }
             } catch (...) { fail(std::current_exception()); close_lanes(); }
         });
@@ -353,6 +367,7 @@ std::vector<PerformanceWindow> build_performance_windows(const PerformanceResult
     std::int64_t finish = result.foreground_ns + result.settlement_ns;
     for (const auto& replay : result.replay_events) finish = std::max(finish, replay.time_ns + 1);
     for (const auto& r : result.samples) finish = std::max(finish, r.completion_ns + 1);
+    for (const auto& s : result.observations) finish = std::max(finish, s.read_end_ns + 1);
     const auto count = static_cast<std::size_t>(finish / width + (finish % width != 0));
     std::vector<PerformanceWindow> windows(count);
     for (std::size_t i = 0; i < count; ++i) {
@@ -373,9 +388,11 @@ std::vector<PerformanceWindow> build_performance_windows(const PerformanceResult
     }
     for (const auto& replay : result.replay_events) ++bucket(replay.time_ns).replayed;
     for (const auto& sample : result.observations) {
-        if (sample.nominal_end_ns > 0) {
-            const auto index = static_cast<std::size_t>((sample.nominal_end_ns - 1) / width);
-            if (index < windows.size()) windows[index].observation = sample;
+        if (sample.read_end_ns >= 0) {
+            auto& w = bucket(sample.read_end_ns);
+            if (!w.observation_count) w.first_observation_ns = sample.read_end_ns;
+            ++w.observation_count; w.last_observation_ns = sample.read_end_ns;
+            w.observation = sample; // Last actual read, no interpolation/carry-forward.
         }
     }
     std::int64_t scheduled = 0, dispatched = 0, admitted = 0, completed = 0;
@@ -383,6 +400,12 @@ std::vector<PerformanceWindow> build_performance_windows(const PerformanceResult
         scheduled += w.scheduled; dispatched += w.dispatched; admitted += w.admitted; completed += w.completed;
         w.offered_backlog = scheduled - admitted; w.dispatched_queue = dispatched - admitted; w.active_requests = admitted - completed;
         w.offered_outstanding = scheduled - completed; w.dispatched_outstanding = dispatched - completed;
+        w.cumulative_mutations += w.successful_mutations;
+        w.cumulative_replayed += w.replayed;
+        if (&w != windows.data()) {
+            w.cumulative_mutations += (&w-1)->cumulative_mutations;
+            w.cumulative_replayed += (&w-1)->cumulative_replayed;
+        }
         const auto duration = w.end_ns - w.start_ns;
         if (duration > 0) { w.lambda = w.successful_mutations * 1e9 / duration; w.mu = w.replayed * 1e9 / duration;w.source_lambda=w.captured_source_mutations*1e9/duration; }
     }

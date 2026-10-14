@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "purpose": "pilot",
+  "defaults": {
+    "workload": {
+      "initial-size": 2048,
+      "operations": 8000,
+      "clients": 1,
+      "rate": 10000,
+      "reads-bps": 500,
+      "ranges-bps": 0,
+      "inserts-bps": 500,
+      "overwrites-bps": 8500,
+      "deletes-bps": 500,
+      "failed-deletes-bps": 0,
+      "hit-bps": 9500,
+      "selectivity-bps": 100,
+      "value-bytes": 32,
+      "seed": 2026,
+      "reuse-deleted": true,
+      "prefix-operations": 0,
+      "prefix-reads-bps": 2000,
+      "prefix-ranges-bps": 0,
+      "prefix-inserts-bps": 1000,
+      "prefix-overwrites-bps": 6000,
+      "prefix-deletes-bps": 1000,
+      "prefix-failed-deletes-bps": 0
+    },
+    "execution": {
+      "backend": "online",
+      "initial": "bplus",
+      "profile": "convergence",
+      "sample-stride": 8,
+      "arrival": "scheduled",
+      "start-id": 65,
+      "window-ms": 5,
+      "spin-us": 0,
+      "maximum-pending": 4096,
+      "deadline-ms": 30000,
+      "settle-ms": 5000,
+      "repetition": 1
+    }
+  },
+  "cases": [
+    {
+      "name": "overwrites-reverse-400000",
+      "workload": {
+        "rate": 400000,
+        "operations": 40000
+      },
+      "execution": {
+        "initial": "pgm"
+      }
+    },
+    {
+      "name": "new-inserts-reverse-400000",
+      "workload": {
+        "inserts-bps": 5000,
+        "overwrites-bps": 3500,
+        "deletes-bps": 1000,
+        "rate": 400000,
+        "operations": 40000
+      },
+      "execution": {
+        "initial": "pgm"
+      }
+    },
+    {
+      "name": "deletes-reverse-400000",
+      "workload": {
+        "inserts-bps": 4500,
+        "overwrites-bps": 500,
+        "deletes-bps": 4500,
+        "rate": 400000,
+        "operations": 40000
+      },
+      "execution": {
+        "initial": "pgm"
+      }
+    }
+  ]
+}

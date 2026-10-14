@@ -60,18 +60,25 @@ struct PerformanceWindow {
     double lambda = 0, mu = 0;
     std::size_t captured_source_mutations=0;
     double source_lambda=0;
+    std::size_t observation_count=0;
+    std::int64_t first_observation_ns=0, last_observation_ns=0;
+    std::size_t cumulative_mutations=0, cumulative_replayed=0;
     std::optional<PerformanceStatusSample> observation;
 };
 struct PerformanceMigration {
     std::uint64_t generation = 0;
     std::int64_t start_observed_ns = 0, terminal_observed_ns = 0;
     OnlineMigrationStatus status;
+    // Publication lies between the last Ready hook and the Draining hook.
+    // These are observation bounds, not exact publication timestamps.
+    std::int64_t ready_observed_ns=0, publication_observed_ns=0;
 };
 struct PerformanceResult {
     PerformanceOptions options;
     std::uint32_t seed = 0;
     std::uint64_t fingerprint = 0;
     std::string generator, scheduler_mechanism;
+    std::string observer_mechanism="Disabled";
     std::size_t initial_entries = 0, operations = 0, final_entries = 0;
     std::size_t journal_result_mismatches = 0, final_mismatches = 0;
     std::size_t new_key_inserts = 0, overwrites = 0, successful_deletes = 0, failed_deletes = 0, reinserts = 0;

@@ -62,7 +62,8 @@ void test_common_window_rates_and_lag() {
     r.observations={sample};const auto windows=build_performance_windows(r);
     CHECK(windows.size()==2&&windows[0].lambda==1000&&windows[0].mu==1000);
     CHECK(windows[0].scheduled==1&&windows[1].scheduled==1&&windows[1].failed_deletes==1&&windows[1].lambda==0);
-    CHECK(windows[0].observation->status.sequence_lag==3&&windows[0].observation->status.pending_mutations==0);
+    CHECK(!windows[0].observation&&windows[0].observation_count==0);
+    CHECK(windows[1].observation->status.sequence_lag==3&&windows[1].observation_count==1);
     CHECK(windows[0].offered_backlog==0&&windows[1].active_requests==0);
 }
 void test_cancellation_ablation_wiring() {

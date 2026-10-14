@@ -1,0 +1,181 @@
+{
+  "schema_version": 1,
+  "purpose": "calibration",
+  "defaults": {
+    "workload": {
+      "initial-size": 2048,
+      "operations": 8000,
+      "clients": 1,
+      "rate": 10000,
+      "reads-bps": 500,
+      "ranges-bps": 0,
+      "inserts-bps": 500,
+      "overwrites-bps": 8500,
+      "deletes-bps": 500,
+      "failed-deletes-bps": 0,
+      "hit-bps": 9500,
+      "selectivity-bps": 100,
+      "value-bytes": 32,
+      "seed": 2026,
+      "reuse-deleted": true,
+      "prefix-operations": 0,
+      "prefix-reads-bps": 2000,
+      "prefix-ranges-bps": 0,
+      "prefix-inserts-bps": 1000,
+      "prefix-overwrites-bps": 6000,
+      "prefix-deletes-bps": 1000,
+      "prefix-failed-deletes-bps": 0
+    },
+    "execution": {
+      "backend": "online",
+      "initial": "bplus",
+      "profile": "convergence",
+      "sample-stride": 8,
+      "arrival": "scheduled",
+      "start-id": 65,
+      "window-ms": 5,
+      "spin-us": 0,
+      "maximum-pending": 4096,
+      "deadline-ms": 30000,
+      "settle-ms": 5000,
+      "repetition": 1
+    }
+  },
+  "cases": [
+    {
+      "name": "rep1-g2-latency",
+      "workload": {
+        "rate": 2000,
+        "operations": 4000,
+        "reads-bps": 2000,
+        "inserts-bps": 1000,
+        "overwrites-bps": 6000,
+        "deletes-bps": 1000,
+        "seed": 2026
+      },
+      "execution": {
+        "profile": "latency",
+        "repetition": 1
+      }
+    },
+    {
+      "name": "rep1-g5-convergence",
+      "workload": {
+        "rate": 20000,
+        "operations": 40000,
+        "seed": 2026
+      },
+      "execution": {
+        "window-ms": 10,
+        "repetition": 1
+      }
+    },
+    {
+      "name": "rep1-g4-cleanup",
+      "workload": {
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0,
+        "seed": 2026
+      },
+      "execution": {
+        "reversal": "late-replay",
+        "cancel": true,
+        "repetition": 1
+      }
+    },
+    {
+      "name": "rep2-g2-latency",
+      "workload": {
+        "rate": 2000,
+        "operations": 4000,
+        "reads-bps": 2000,
+        "inserts-bps": 1000,
+        "overwrites-bps": 6000,
+        "deletes-bps": 1000,
+        "seed": 2027
+      },
+      "execution": {
+        "profile": "latency",
+        "repetition": 2
+      }
+    },
+    {
+      "name": "rep2-g5-convergence",
+      "workload": {
+        "rate": 20000,
+        "operations": 40000,
+        "seed": 2027
+      },
+      "execution": {
+        "window-ms": 10,
+        "repetition": 2
+      }
+    },
+    {
+      "name": "rep2-g4-cleanup",
+      "workload": {
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0,
+        "seed": 2027
+      },
+      "execution": {
+        "reversal": "late-replay",
+        "cancel": true,
+        "repetition": 2
+      }
+    },
+    {
+      "name": "rep3-g2-latency",
+      "workload": {
+        "rate": 2000,
+        "operations": 4000,
+        "reads-bps": 2000,
+        "inserts-bps": 1000,
+        "overwrites-bps": 6000,
+        "deletes-bps": 1000,
+        "seed": 2028
+      },
+      "execution": {
+        "profile": "latency",
+        "repetition": 3
+      }
+    },
+    {
+      "name": "rep3-g5-convergence",
+      "workload": {
+        "rate": 20000,
+        "operations": 40000,
+        "seed": 2028
+      },
+      "execution": {
+        "window-ms": 10,
+        "repetition": 3
+      }
+    },
+    {
+      "name": "rep3-g4-cleanup",
+      "workload": {
+        "operations": 256,
+        "prefix-operations": 128,
+        "prefix-reads-bps": 8000,
+        "prefix-inserts-bps": 0,
+        "prefix-overwrites-bps": 2000,
+        "prefix-deletes-bps": 0,
+        "seed": 2028
+      },
+      "execution": {
+        "reversal": "late-replay",
+        "cancel": true,
+        "repetition": 3
+      }
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 sys.dont_write_bytecode = True
 from run_performance_cases import read_result
@@ -110,8 +111,10 @@ def execute_plan(executable, root, plan, source_label, timeout=60):
         manifest_path = root / "execution_manifest.json"
         manifest_path.write_text(json.dumps(manifest, indent=2))
         try:
+            child_started = time.perf_counter()
             child = subprocess.run(command, shell=False, capture_output=True, text=True, timeout=timeout,
                                    creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+            entry["child_wall_seconds"] = time.perf_counter()-child_started
             entry["exit_status"] = child.returncode
             directory.mkdir(exist_ok=True)
             (directory / "stdout.txt").write_text(child.stdout)
@@ -125,6 +128,7 @@ def execute_plan(executable, root, plan, source_label, timeout=60):
                 entry["achieved_ops_s"] = float(result["run"]["AchievedOpsPerSecond"])
             print(name, "PASS", entry.get("achieved_ops_s", "mechanism-only"), flush=True)
         except subprocess.TimeoutExpired as error:
+            entry["child_wall_seconds"] = time.perf_counter()-child_started
             entry["exit_status"] = 124
             raise RuntimeError(f"Pilot timed out: {name}") from error
         finally:

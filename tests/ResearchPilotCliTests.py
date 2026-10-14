@@ -28,6 +28,7 @@ class ResearchPilotCliTests(unittest.TestCase):
             self.assertEqual(result["windows"][0]["AdmittedCount"], "")
             self.assertEqual(sum(int(w["CompletedCount"]) for w in result["windows"]), 256)
             self.assertLess(int(result["latencies"]["ServiceLatency"]["SampleCount"]), 256)
+            self.assertEqual(result["run"]["PerformanceSchemaVersion"],"3")
 
     def test_final_sweep_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

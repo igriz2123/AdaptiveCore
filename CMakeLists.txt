@@ -85,6 +85,8 @@ target_link_libraries(ResearchPilotTests PRIVATE AdaptiveCoreResearch)
 add_test(NAME ResearchPilotTests COMMAND ResearchPilotTests)
 add_test(NAME ResearchPilotCliTests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/ResearchPilotCliTests.py $<TARGET_FILE:AdaptiveCoreResearchPilot>)
+add_test(NAME ResearchTelemetryTests COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/ResearchTelemetryTests.py)
 
 add_executable(IndexContractTests
     tests/IndexContractTests.cpp
