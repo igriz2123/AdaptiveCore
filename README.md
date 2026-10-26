@@ -479,7 +479,12 @@ AdaptiveCore/
     graphs/
 ```
 
-`StorageEngine` is currently a small HashIndex-backed storage wrapper used by the basic executable smoke test. It is not the backend used by the benchmark or AdaptiveIndex.
+`StorageEngine` defaults to HashIndex and also accepts an externally constructed
+`std::unique_ptr<Index>`, including OnlineAdaptiveIndex. It exclusively owns the
+supplied implementation and forwards put/get/remove without migration or policy
+logic. The basic executable keeps its default behavior; the research harness and
+AdaptiveIndex are unchanged. See [StorageEngine facade integration](docs/STORAGE_INTEGRATION.md)
+for ownership, application-side controller observation, focused tests and limits.
 
 Generated build files, executables, and benchmark result CSV files are ignored by Git. PNG graphs under `results/graphs/` are generated analysis artifacts.
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../index/HashIndex.h"
+#include "../index/Index.h"
 
 #include <memory>
 #include <string>
@@ -9,6 +9,8 @@
 class StorageEngine {
 public:
     StorageEngine();
+    // Takes exclusive ownership; a null implementation is rejected.
+    explicit StorageEngine(std::unique_ptr<Index> index);
 
     void put(int key, const std::string& value);
 

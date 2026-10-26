@@ -1,6 +1,15 @@
 #include "StorageEngine.h"
 
-StorageEngine::StorageEngine() : index_(std::make_unique<HashIndex>()) {}
+#include "../index/HashIndex.h"
+
+#include <stdexcept>
+#include <utility>
+
+StorageEngine::StorageEngine() : StorageEngine(std::make_unique<HashIndex>()) {}
+
+StorageEngine::StorageEngine(std::unique_ptr<Index> index) : index_(std::move(index)) {
+    if (!index_) throw std::invalid_argument("StorageEngine requires a non-null Index");
+}
 
 void StorageEngine::put(int key, const std::string& value) {
     index_->insert(key, value);

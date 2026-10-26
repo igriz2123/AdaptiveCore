@@ -32,6 +32,14 @@ add_executable(OnlineMigrationControllerTests tests/OnlineMigrationControllerTes
 target_link_libraries(OnlineMigrationControllerTests PRIVATE AdaptiveCoreOnlineControl)
 add_test(NAME OnlineMigrationControllerTests COMMAND OnlineMigrationControllerTests)
 
+add_executable(StorageIntegrationTests
+    tests/StorageIntegrationTests.cpp
+    src/storage/StorageEngine.cpp
+    src/index/HashIndex.cpp
+)
+target_link_libraries(StorageIntegrationTests PRIVATE AdaptiveCoreOnlineControl)
+add_test(NAME StorageIntegrationTests COMMAND StorageIntegrationTests)
+
 # Isolated from MemoryFootprintExperiment.cpp's global allocation overrides.
 add_library(AdaptiveCoreMatched STATIC
     src/benchmark/WorkloadTrace.cpp
