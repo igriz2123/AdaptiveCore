@@ -1,0 +1,16 @@
+{
+  "repository": "https://github.com/gvinciguerra/PGM-index",
+  "revision": "c6fcf3d34e55eb0061b01e2f49dfcbdb711f1407",
+  "archive_url": "https://codeload.github.com/gvinciguerra/PGM-index/tar.gz/c6fcf3d34e55eb0061b01e2f49dfcbdb711f1407",
+  "archive_sha256": "fab5e806ab225a850d2aa17be5c7fa26cec265906978b1733c4b06d23482905d",
+  "upstream_files_modified": false,
+  "upstream_notice_file": null,
+  "additional_license_source": "https://www.boost.org/LICENSE_1_0.txt",
+  "sha256": {
+    "include/pgm/pgm_index_dynamic.hpp": "3f2692eec5a8313b16c924e135669055c527e3338b49b3058bd03358412698de",
+    "include/pgm/pgm_index.hpp": "d2dc04727114fe7f869fa3fbdd628cfbad93297ad398fb14967ccf1cc6446b13",
+    "include/pgm/piecewise_linear_model.hpp": "69ba5108e70ea46b8c631afaaa8cde6da925d3053f710320eaa67e9d527ce5aa",
+    "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "LICENSE-BOOST-1.0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+  }
+}

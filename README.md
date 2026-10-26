@@ -66,6 +66,14 @@ prediction error while building each piecewise-linear segment. Smaller values
 generally require more segments; the epsilon experiment measures the actual
 tradeoff rather than assuming that trend.
 
+#### Official dynamic PGM adapter (optional)
+
+The separate [`OfficialDynamicPGMIndex`](src/index/OfficialDynamicPGMIndex.h)
+adapter wraps pinned official upstream headers. Enable it with
+`-DADAPTIVECORE_ENABLE_OFFICIAL_PGM=ON`; it is disabled by default and is not an
+OnlineAdaptiveIndex migration target. See [its compatibility and provenance documentation](docs/OFFICIAL_PGM_ADAPTER.md).
+The completed research results remain tied to the educational PGM-inspired backend.
+
 ### Adaptive Layer
 
 The adaptive implementation is under [`src/adaptive`](src/adaptive):

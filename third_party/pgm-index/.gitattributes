@@ -1,0 +1,2 @@
+# Preserve vendored/provenance bytes across Windows checkouts.
+* -text

@@ -4,6 +4,15 @@ project(AdaptiveCore)
 
 set(CMAKE_CXX_STANDARD 17)
 
+option(ADAPTIVECORE_ENABLE_OFFICIAL_PGM "Build the optional official DynamicPGM adapter and semantic tests" OFF)
+
+if(ADAPTIVECORE_ENABLE_OFFICIAL_PGM)
+    add_library(AdaptiveCoreOfficialPGM STATIC src/index/OfficialDynamicPGMIndex.cpp)
+    target_include_directories(AdaptiveCoreOfficialPGM SYSTEM PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pgm-index/include")
+    target_compile_features(AdaptiveCoreOfficialPGM PUBLIC cxx_std_17)
+endif()
+
 add_executable(AdaptiveCore
     src/main.cpp
     src/index/BPlusTree.cpp
@@ -13,6 +22,17 @@ add_executable(AdaptiveCore
 )
 
 enable_testing()
+
+if(ADAPTIVECORE_ENABLE_OFFICIAL_PGM)
+    add_executable(OfficialDynamicPGMIndexTests
+        tests/OfficialDynamicPGMIndexTests.cpp
+        src/index/PGMIndex.cpp
+        src/index/HashIndex.cpp
+        src/storage/StorageEngine.cpp
+    )
+    target_link_libraries(OfficialDynamicPGMIndexTests PRIVATE AdaptiveCoreOfficialPGM)
+    add_test(NAME OfficialDynamicPGMIndexTests COMMAND OfficialDynamicPGMIndexTests)
+endif()
 
 find_package(Threads REQUIRED)
 add_library(AdaptiveCoreOnline STATIC
