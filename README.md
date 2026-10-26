@@ -137,6 +137,12 @@ are smoke measurements, not publication-ready performance results. The protocol,
 API contract, tests and current limitations are documented in
 [`docs/ONLINE_MIGRATION.md`](docs/ONLINE_MIGRATION.md).
 
+Backend construction, loading and preparation are isolated behind two stateless
+migration strategies. The protocol and public API remain two-family; the optional
+official DynamicPGM adapter is not a migration target. See
+[migration backend architecture](docs/MIGRATION_BACKEND_ARCHITECTURE.md) for the
+audit, readiness/cancellation boundaries and preservation tests.
+
 An optional `OnlineMigrationController` observes completed request types and uses
 a deterministic B+Tree/PGM/Hold policy to start migration or request cancellation
 on reversal. It synchronizes its private workload analyzer and applies window,

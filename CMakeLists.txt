@@ -37,6 +37,7 @@ endif()
 find_package(Threads REQUIRED)
 add_library(AdaptiveCoreOnline STATIC
     src/migration/OnlineAdaptiveIndex.cpp
+    src/migration/MigrationBackend.cpp
     src/index/BPlusTree.cpp
     src/index/PGMIndex.cpp
 )
@@ -129,6 +130,10 @@ add_test(NAME IndexContractTests COMMAND IndexContractTests)
 add_executable(OnlineMigrationTests tests/OnlineMigrationTests.cpp)
 target_link_libraries(OnlineMigrationTests PRIVATE AdaptiveCoreOnline)
 add_test(NAME OnlineMigrationTests COMMAND OnlineMigrationTests)
+
+add_executable(MigrationBackendTests tests/MigrationBackendTests.cpp)
+target_link_libraries(MigrationBackendTests PRIVATE AdaptiveCoreOnline)
+add_test(NAME MigrationBackendTests COMMAND MigrationBackendTests)
 
 add_executable(AdaptiveCoreOnlineDemo src/benchmark/OnlineMigrationMain.cpp)
 target_link_libraries(AdaptiveCoreOnlineDemo PRIVATE AdaptiveCoreOnline)

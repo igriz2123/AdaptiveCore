@@ -1,7 +1,6 @@
 #include "OnlineAdaptiveIndex.h"
 
-#include "../index/BPlusTree.h"
-#include "../index/PGMIndex.h"
+#include "MigrationBackend.h"
 
 #include <algorithm>
 #include <limits>
@@ -21,6 +20,7 @@ struct MigrationStopped {};
 
 struct OnlineAdaptiveIndex::Generation {
     IndexChoice choice;
+    const MigrationBackend* backend; // Non-owning, immutable process-lifetime strategy.
     std::unique_ptr<Index> index;
     mutable std::mutex data_mutex; // PGM find can mutate its model.
     std::mutex readers_mutex;
@@ -98,12 +98,9 @@ OnlineAdaptiveIndex::~OnlineAdaptiveIndex() {
 std::shared_ptr<OnlineAdaptiveIndex::Generation>
 OnlineAdaptiveIndex::make_generation(IndexChoice choice) const {
     auto result = std::make_shared<Generation>();
-    result->choice = choice;
-    if (choice == IndexChoice::BPlusTree)
-        result->index = std::make_unique<BPlusTree>(options_.bplus_tree_order);
-    else if (choice == IndexChoice::PGM)
-        result->index = std::make_unique<PGMIndex>(options_.pgm_error_bound);
-    else throw std::invalid_argument("Online migration supports BPlusTree and PGM only");
+    result->backend = &migration_backend_for(choice);
+    result->choice = result->backend->choice();
+    result->index = result->backend->create_empty({options_.bplus_tree_order, options_.pgm_error_bound});
     return result;
 }
 void OnlineAdaptiveIndex::require_healthy() const {
@@ -238,8 +235,7 @@ bool OnlineAdaptiveIndex::erase(int key) {
 }
 
 bool OnlineAdaptiveIndex::start_migration(IndexChoice target) {
-    if (target != IndexChoice::PGM && target != IndexChoice::BPlusTree)
-        throw std::invalid_argument("Online migration supports BPlusTree and PGM only");
+    (void)migration_backend_for(target); // Validate before taking lifecycle locks, as before.
     std::lock_guard<std::mutex> lifecycle(lifecycle_);
     {
         std::lock_guard<std::mutex> gate(gate_);
@@ -438,21 +434,9 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
         const auto build_started = Clock::now();
         phase_started = build_started;
         candidate = make_generation(target);
-        if (target == IndexChoice::PGM) {
-            if (!static_cast<PGMIndex*>(candidate->index.get())->bulk_load_sorted(
-                    snapshot, [this, &candidate] {
-                        if (options_.on_build_progress)
-                            options_.on_build_progress(candidate->index->size());
-                        return stop_requested();
-                    })) throw MigrationStopped{};
-        } else {
-            for (const auto& [key, value] : snapshot) {
-                check_stop();
-                candidate->index->insert(key, value);
-                if (options_.on_build_progress)
-                    options_.on_build_progress(candidate->index->size());
-            }
-        }
+        if (!candidate->backend->load_sorted_snapshot(
+                *candidate->index, snapshot, [this] { return stop_requested(); },
+                options_.on_build_progress)) throw MigrationStopped{};
         std::vector<Entry>{}.swap(snapshot);
         {
             std::lock_guard<std::mutex> gate(gate_);
@@ -515,16 +499,14 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
             const auto prepare_started = Clock::now();
             preparing_model = true;
             phase_started = prepare_started;
-            if (target == IndexChoice::PGM &&
-                !static_cast<PGMIndex*>(candidate->index.get())->prepare_for_reads(
+            if (!candidate->backend->prepare_for_reads(*candidate->index,
                     [this] { return stop_requested(); })) throw MigrationStopped{};
             {
                 std::lock_guard<std::mutex> gate(gate_);
                 status_.model_prepare_time += elapsed(prepare_started);
-                if (target == IndexChoice::PGM) {
-                    status_.candidate_pgm_model_bytes = static_cast<PGMIndex*>(candidate->index.get())->model_memory_bytes();
-                    status_.candidate_pgm_model_rebuild_count = static_cast<PGMIndex*>(candidate->index.get())->model_rebuild_count_for_testing();
-                }
+                const auto model = candidate->backend->model_stats(*candidate->index);
+                status_.candidate_pgm_model_bytes = model.model_bytes;
+                status_.candidate_pgm_model_rebuild_count = model.model_rebuild_count;
             }
             preparing_model = false;
             observe(MigrationState::ReadyToCutover);
