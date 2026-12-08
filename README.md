@@ -70,15 +70,17 @@ tradeoff rather than assuming that trend.
 
 The separate [`OfficialDynamicPGMIndex`](src/index/OfficialDynamicPGMIndex.h)
 adapter wraps pinned official upstream headers. Enable it with
-`-DADAPTIVECORE_ENABLE_OFFICIAL_PGM=ON`; it is disabled by default and is not an
-OnlineAdaptiveIndex migration target. See [its compatibility and provenance documentation](docs/OFFICIAL_PGM_ADAPTER.md).
+`-DADAPTIVECORE_ENABLE_OFFICIAL_PGM=ON`; it is disabled by default. When enabled,
+`IndexChoice::OfficialDynamicPGM` is an explicit OnlineAdaptiveIndex source/target.
+See [the adapter's original compatibility/provenance record](docs/OFFICIAL_PGM_ADAPTER.md)
+and the [current migration integration](docs/MIGRATION_BACKEND_ARCHITECTURE.md).
 The completed research results remain tied to the educational PGM-inspired backend.
 
 ### Adaptive Layer
 
 The adaptive implementation is under [`src/adaptive`](src/adaptive):
 
-- [`IndexChoice.h`](src/adaptive/IndexChoice.h) defines `Hash`, `BPlusTree`, and `PGM` choices.
+- [`IndexChoice.h`](src/adaptive/IndexChoice.h) retains `Hash`, `BPlusTree`, and `PGM` and adds the distinct optional `OfficialDynamicPGM` identity. Existing policies retain their original choices.
 - [`WorkloadAnalyzer.h`](src/adaptive/WorkloadAnalyzer.h) counts recent operations in fixed windows.
 - [`AdaptivePolicy.h`](src/adaptive/AdaptivePolicy.h) deterministically selects an index choice.
 - [`AdaptiveIndex.h`](src/adaptive/AdaptiveIndex.h) implements the common `Index` interface.
@@ -113,7 +115,8 @@ When a switch is allowed, AdaptiveIndex creates a fresh target index and rebuild
 ### Online migration prototype
 
 `src/migration/OnlineAdaptiveIndex.*` adds a separate concurrent facade for
-B+Tree ↔ PGM migration. The source stays authoritative while a worker collects
+B+Tree ↔ educational PGM-inspired migration, plus all directed pairs with the
+official Dynamic PGM backend when enabled. The source stays authoritative while a worker collects
 a consistent snapshot in small batches, builds a private candidate, and replays
 ordered mutations. PGM model preparation happens before publication. Cutover
 requires an empty delta queue and sequence parity, then old readers drain through
@@ -137,9 +140,12 @@ are smoke measurements, not publication-ready performance results. The protocol,
 API contract, tests and current limitations are documented in
 [`docs/ONLINE_MIGRATION.md`](docs/ONLINE_MIGRATION.md).
 
-Backend construction, loading and preparation are isolated behind two stateless
-migration strategies. The protocol and public API remain two-family; the optional
-official DynamicPGM adapter is not a migration target. See
+Backend construction, loading and preparation use the existing stateless strategy
+interface. Official DynamicPGM snapshot loading uses incremental upserts with
+cancellation checks between calls; upstream calls cannot be interrupted internally.
+Its updates are synchronous, so it needs no extra model preparation and exposes
+no matching rebuild statistics. OFF builds reject explicit official requests.
+Default construction and automatic policy choices remain unchanged. See
 [migration backend architecture](docs/MIGRATION_BACKEND_ARCHITECTURE.md) for the
 audit, readiness/cancellation boundaries and preservation tests.
 

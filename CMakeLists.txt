@@ -42,6 +42,10 @@ add_library(AdaptiveCoreOnline STATIC
     src/index/PGMIndex.cpp
 )
 target_link_libraries(AdaptiveCoreOnline PUBLIC Threads::Threads)
+if(ADAPTIVECORE_ENABLE_OFFICIAL_PGM)
+    target_link_libraries(AdaptiveCoreOnline PUBLIC AdaptiveCoreOfficialPGM)
+    target_compile_definitions(AdaptiveCoreOnline PUBLIC ADAPTIVECORE_ENABLE_OFFICIAL_PGM=1)
+endif()
 
 add_library(AdaptiveCoreOnlineControl STATIC
     src/adaptive/OnlineMigrationController.cpp
@@ -134,6 +138,13 @@ add_test(NAME OnlineMigrationTests COMMAND OnlineMigrationTests)
 add_executable(MigrationBackendTests tests/MigrationBackendTests.cpp)
 target_link_libraries(MigrationBackendTests PRIVATE AdaptiveCoreOnline)
 add_test(NAME MigrationBackendTests COMMAND MigrationBackendTests)
+
+add_executable(OfficialMigrationBackendTests
+    tests/OfficialMigrationBackendTests.cpp
+    src/adaptive/AdaptivePolicy.cpp
+)
+target_link_libraries(OfficialMigrationBackendTests PRIVATE AdaptiveCoreOnline)
+add_test(NAME OfficialMigrationBackendTests COMMAND OfficialMigrationBackendTests)
 
 add_executable(AdaptiveCoreOnlineDemo src/benchmark/OnlineMigrationMain.cpp)
 target_link_libraries(AdaptiveCoreOnlineDemo PRIVATE AdaptiveCoreOnline)

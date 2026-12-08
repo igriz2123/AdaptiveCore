@@ -23,6 +23,8 @@ const char* to_string(IndexChoice choice) {
         return "BPlusTree";
     case IndexChoice::PGM:
         return "PGM";
+    case IndexChoice::OfficialDynamicPGM:
+        return "OfficialDynamicPGM";
     }
     return "Unknown";
 }

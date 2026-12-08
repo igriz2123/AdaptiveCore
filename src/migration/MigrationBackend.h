@@ -35,6 +35,6 @@ public:
     virtual MigrationBackendModelStats model_stats(const Index& index) const = 0;
 };
 
-// Stable process-lifetime descriptors; only the existing two families are valid.
-// Hash and invalid identifiers throw the existing invalid_argument diagnostic.
+// Stable process-lifetime descriptors. OfficialDynamicPGM requires the optional
+// adapter build. Unavailable, Hash and invalid identities are rejected explicitly.
 const MigrationBackend& migration_backend_for(IndexChoice choice);

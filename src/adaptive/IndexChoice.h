@@ -3,7 +3,9 @@
 enum class IndexChoice {
     Hash,
     BPlusTree,
-    PGM
+    PGM,
+    // Optional official backend; existing enum values and labels stay stable.
+    OfficialDynamicPGM
 };
 
 const char* to_string(IndexChoice choice);

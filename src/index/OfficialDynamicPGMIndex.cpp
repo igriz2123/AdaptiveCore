@@ -17,13 +17,19 @@ struct OfficialDynamicPGMIndex::Impl {
     // compatibility tests exercise PGM construction after the first merge.
     // Typed arguments select the configuration, not iterator-pair constructor.
     Backend data{std::uint8_t{8}, std::uint8_t{0}, std::uint8_t{4}};
+    // Publication reads Index::size() under the admission gate. Upstream size()
+    // traverses all levels; keep only a scalar live count to avoid that scan.
+    std::size_t live_entries = 0;
 };
 
 OfficialDynamicPGMIndex::OfficialDynamicPGMIndex() : impl_(std::make_unique<Impl>()) {}
 OfficialDynamicPGMIndex::~OfficialDynamicPGMIndex() = default;
 
 void OfficialDynamicPGMIndex::insert(int key, const std::string& value) {
-    impl_->data.insert_or_assign(static_cast<std::int64_t>(key), value);
+    const auto widened = static_cast<std::int64_t>(key);
+    const bool added = impl_->data.find(widened) == impl_->data.end();
+    impl_->data.insert_or_assign(widened, value);
+    if (added) ++impl_->live_entries;
 }
 
 std::optional<std::string> OfficialDynamicPGMIndex::find(int key) const {
@@ -36,6 +42,7 @@ bool OfficialDynamicPGMIndex::erase(int key) {
     const auto widened = static_cast<std::int64_t>(key);
     if (impl_->data.find(widened) == impl_->data.end()) return false;
     impl_->data.erase(widened);
+    --impl_->live_entries;
     return true;
 }
 
@@ -51,5 +58,5 @@ std::vector<Index::Entry> OfficialDynamicPGMIndex::range(int lower_key, int uppe
 }
 
 std::size_t OfficialDynamicPGMIndex::size() const {
-    return impl_->data.size();
+    return impl_->live_entries;
 }

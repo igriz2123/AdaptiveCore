@@ -2,6 +2,9 @@
 
 #include "../index/BPlusTree.h"
 #include "../index/PGMIndex.h"
+#ifdef ADAPTIVECORE_ENABLE_OFFICIAL_PGM
+#include "../index/OfficialDynamicPGMIndex.h"
+#endif
 
 #include <stdexcept>
 
@@ -52,6 +55,37 @@ public:
         return {pgm.model_memory_bytes(), pgm.model_rebuild_count_for_testing()};
     }
 };
+
+#ifdef ADAPTIVECORE_ENABLE_OFFICIAL_PGM
+class OfficialDynamicPGMBackend final : public MigrationBackend {
+public:
+    IndexChoice choice() const override { return IndexChoice::OfficialDynamicPGM; }
+    std::unique_ptr<Index> create_empty(const MigrationBackendConfig&) const override {
+        return std::make_unique<OfficialDynamicPGMIndex>();
+    }
+    bool load_sorted_snapshot(Index& index, const std::vector<Index::Entry>& snapshot,
+                              const StopRequested& stop_requested,
+                              const BuildProgress& progress) const override {
+        // The existing adapter exposes upserts, not a cooperative bulk loader.
+        // The protocol supplies sorted unique keys to an empty candidate.
+        std::size_t loaded = 0;
+        for (const auto& [key, value] : snapshot) {
+            if (stop_requested()) return false;
+            index.insert(key, value); // One upstream call may merge/build models.
+            if (progress) progress(++loaded);
+        }
+        return true;
+    }
+    bool prepare_for_reads(Index&, const StopRequested& stop_requested) const override {
+        // DynamicPGM completes update/model work synchronously. There is no
+        // additional model preparation API; retain the protocol readiness phase.
+        return !stop_requested();
+    }
+    MigrationBackendModelStats model_stats(const Index&) const override {
+        return {}; // No exposed official rebuild counter or matching model metric.
+    }
+};
+#endif
 } // namespace
 
 const MigrationBackend& migration_backend_for(IndexChoice choice) {
@@ -63,6 +97,15 @@ const MigrationBackend& migration_backend_for(IndexChoice choice) {
     case IndexChoice::PGM: {
         static const PGMInspiredBackend backend;
         return backend;
+    }
+    case IndexChoice::OfficialDynamicPGM: {
+#ifdef ADAPTIVECORE_ENABLE_OFFICIAL_PGM
+        static const OfficialDynamicPGMBackend backend;
+        return backend;
+#else
+        throw std::invalid_argument(
+            "OfficialDynamicPGM backend unavailable; enable ADAPTIVECORE_ENABLE_OFFICIAL_PGM");
+#endif
     }
     default:
         throw std::invalid_argument("Online migration supports BPlusTree and PGM only");

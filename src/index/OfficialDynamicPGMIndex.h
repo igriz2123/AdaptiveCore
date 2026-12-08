@@ -5,7 +5,7 @@
 #include <memory>
 
 // Optional, externally synchronized backend. Separate from the educational
-// PGMIndex and not a target of OnlineAdaptiveIndex.
+// PGMIndex. Its optional migration strategy uses the existing public Index API.
 class OfficialDynamicPGMIndex final : public Index {
 public:
     OfficialDynamicPGMIndex();

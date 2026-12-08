@@ -1,17 +1,20 @@
 # Migration backend construction
 
-Engineering starting point: `bc66f3728a1614da37f21a3848b6e3a256c36551`, on
-`feature/pluggable-migration-backends`. The research checkpoint remains
+Current integration starting point: `89b6997189f0876f984d05fd1c2f29898b082322`, on
+`feature/pluggable-migration-backends`; updated 2026-12-08. The research checkpoint remains
 `fe6e2386e1338d3f932d4ed6c88878e156a5baf1`. No primary sweep is rerun, and no
 historical result, configuration name, construction label or research gap is changed.
 
-This milestone extracts backend plumbing while retaining the existing two-family
-protocol. It does not make official DynamicPGM an online migration target.
+This engineering milestone adds official Dynamic PGM through the existing backend
+strategy. All six directed migrations are supported when the optional adapter is
+enabled. OnlineAdaptiveIndex.cpp, its public header and the migration protocol are
+unchanged. Existing automatic policies continue to choose their original families.
 
-## Baseline hardcoding audit
+## Historical hardcoding audit and extraction
 
-Line references below refer to OnlineAdaptiveIndex.cpp at the engineering starting
-commit, before extraction. The public header and existing tests are unchanged.
+Line references and dispositions below record the original extraction at
+`bc66f3728a1614da37f21a3848b6e3a256c36551`, before `89b6997`. They describe that
+two-family refactor; the additional identity/factory support is documented below.
 
 | Category | Audited occurrences | Disposition |
 |---|---|---|
@@ -53,13 +56,26 @@ migration_backend_for(IndexChoice)
         +-- PGMInspiredBackend
               existing sorted bulk loading; existing read preparation; model stats
 
-Future, NOT implemented:
-        +-- official DynamicPGM strategy (requires separate review)
+        +-- OfficialDynamicPGMBackend (only with official adapter enabled)
+              incremental upserts; synchronous readiness; unavailable model stats
 ```
 
-The optional OfficialDynamicPGMIndex adapter remains an independent Index used by
-its own compatibility/StorageEngine tests. Neither the factory nor IndexChoice
-gains an official-PGM target when its CMake option is enabled.
+The new `IndexChoice::OfficialDynamicPGM` is appended after the existing enum values.
+Its label is `OfficialDynamicPGM`; `Hash`, `BPlusTree` and `PGM` keep their previous
+values and labels. `PGM` still means AdaptiveCore's educational PGM-inspired index.
+The factory provides the official strategy only with
+`ADAPTIVECORE_ENABLE_OFFICIAL_PGM=ON`. With OFF, explicit factory, initial-index or
+start_migration requests fail with an unavailable-backend diagnostic naming the
+required build option, before changing lifecycle state. There is no fallback.
+
+The existing default B+Tree initial generation and controller's B+Tree/PGM/Hold
+policy are unchanged. Official backend migrations use explicit manual requests.
+If an application attaches the unchanged controller to an official generation,
+that controller can still recommend B+Tree or educational PGM; it cannot choose
+the official backend. Its reversal logic was designed for the original binary
+pair and is not validated as a three-family selector. Use manual lifecycle control
+for official migrations, without a competing observing controller. Official
+integration does not retune that policy or claim three-family controller support.
 
 ## Minimal strategy contract and ownership
 
@@ -111,6 +127,65 @@ Value-only updates still dirty the model; no optimization is introduced. Model
 telemetry delegates to the same model_memory_bytes and model_rebuild_count_for_testing
 getters. Neither native implementation is modified.
 
+## Official Dynamic PGM strategy
+
+The pinned adapter owns `pgm::DynamicPGMIndex<int64_t, std::string>`, widening int
+keys to preserve both INT_MIN and INT_MAX despite the upstream sentinel. Empty
+construction uses the adapter's existing base/buffer/index settings (8/0/4).
+The official PGM template retains epsilon 16. `pgm_error_bound` continues to
+configure the educational PGM-inspired strategy only; no existing option is
+silently reinterpreted as an official-backend tuning parameter.
+The upstream revision and its source are unchanged. The adapter gains only a
+scalar live-entry count for constant-time size reporting, as described below. See the
+[original adapter audit](OFFICIAL_PGM_ADAPTER.md) and
+[vendored provenance](../third_party/pgm-index/UPSTREAM.json).
+
+Snapshot loading uses one public Index upsert per sorted unique snapshot entry.
+No bulk loader, second canonical map or value cache is introduced. The strategy
+checks the existing protocol stop predicate before each upsert and reports the
+successfully loaded entry count afterward. Build progress uses the known
+sorted-unique snapshot count.
+
+The protocol records candidate size under its admission/publication gate. The
+original adapter delegated size to upstream's traversal, which would add an O(N)
+scan inside that gate. This milestone keeps the protocol unchanged and adds one
+scalar live-entry count to the adapter. Upserts check prior presence and increment
+only after a successful insertion of a new key; successful erases decrement after
+the upstream call. Duplicate updates and missing deletes leave it unchanged.
+No keys or values are duplicated. Size reporting is now O(1), preserving the
+existing publication-path complexity. No stronger rollback guarantee after a
+throwing upstream mutation is added; the protocol retains its existing fail-closed
+source and candidate-discard handling. Existing differential/size tests plus the
+new migration tests validate count/content agreement on successful operations.
+
+An individual official insert/erase can synchronously merge levels or build models.
+There is no callback into such an upstream operation, so cancellation/deadline
+checks occur between calls and at existing protocol checkpoints. Cancellation
+can be delayed by a call or destruction/allocation/scheduling. It is not a bounded
+wall-time interrupt. The unchanged publication gate still rejects a cancelled
+generation; requesting cancellation after committed publication returns false.
+
+The adapter's updates complete model work synchronously. Official preparation is
+an explicit strategy operation that checks cancellation and returns; it performs
+no invented rebuild, read probe or additional model work. Parity and readiness
+remain separate protocol steps. Educational PGM still requires prepare_for_reads.
+No official rebuild counter or equivalent model-byte metric is exposed through
+the adapter, so both optional model statistics stay unavailable. Upstream's
+size_in_bytes estimates are not relabeled as these educational-model metrics.
+
+All six directions use the same snapshot/capture/replay/publication protocol:
+
+| Source | Targets |
+|---|---|
+| BPlusTree | PGM-inspired; OfficialDynamicPGM (ON) |
+| PGM-inspired | BPlusTree; OfficialDynamicPGM (ON) |
+| OfficialDynamicPGM (ON) | BPlusTree; PGM-inspired |
+
+OFF builds retain only the original BPlusTree/PGM pair. Hash remains unsupported
+by online migration. StorageEngine stays backend-agnostic and unchanged. Concrete
+adapter synchronization still comes from the existing per-generation mutex and
+admission gate; the official library itself is not claimed internally thread-safe.
+
 ## Protocol, readiness and telemetry
 
 The following remain protocol responsibilities: source authority; canonical values;
@@ -127,9 +202,15 @@ force another replay/preparation round through the unchanged gate check.
 All existing timer endpoints remain around the corresponding protocol phases.
 Model-stat collection remains inside the same gate-protected status update after
 preparation. Optional strategy stats map to the unchanged candidate_pgm_model_bytes
-and candidate_pgm_model_rebuild_count fields. B+Tree supplies null optionals rather
+and candidate_pgm_model_rebuild_count fields. B+Tree and official Dynamic PGM supply null optionals rather
 than fabricated zero-valued PGM observations. The generic model_prepare_time field
 still measures the preparation phase, including its B+Tree no-op, as before.
+For the official target it measures only the readiness check/phase overhead; it
+is not a claim of deferred official model work. Candidate entries, sequence/lag,
+mutation counts and retired-generation presence retain their original meanings.
+Existing status source/target identities and the additive OfficialDynamicPGM label
+identify the backend. No CSV columns or schema version change is required.
+Historical research parsers/manifests are unchanged and do not enroll the new backend.
 
 Candidate sizes, replay/capture counts, sequence lag, pending/in-flight records,
 logical memory estimates and partial-work accounting retain their definitions.
@@ -169,21 +250,25 @@ Use separate Ninja/C++17 Release and Debug build directories with the official
 adapter OFF, then ON. For example:
 
 ```powershell
-cmake -S . -B build/pluggable_migration_backends/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DADAPTIVECORE_ENABLE_OFFICIAL_PGM=OFF
-cmake --build build/pluggable_migration_backends/release --parallel 4
-ctest --test-dir build/pluggable_migration_backends/release --output-on-failure --timeout 120
+cmake -S . -B build/official_migration_20261208/release_off -G Ninja -DCMAKE_BUILD_TYPE=Release -DADAPTIVECORE_ENABLE_OFFICIAL_PGM=OFF
+cmake --build build/official_migration_20261208/release_off --parallel 4
+ctest --test-dir build/official_migration_20261208/release_off --output-on-failure --timeout 120
 ```
 
-The equivalent directories are `debug` (Debug/OFF), `release_official` (Release/ON)
-and `debug_official` (Debug/ON). OFF registers 24 targets; ON registers 25, adding
-only the separate official-adapter compatibility test. MigrationBackendTests still
-checks the same two supported families in both configurations.
+The equivalent directories are `debug_off` (Debug/OFF), `release_on` (Release/ON)
+and `debug_on` (Debug/ON). OFF registers 25 targets; ON registers 26, including
+the independent adapter test. The new OfficialMigrationBackendTests target checks
+unavailability in OFF and all six directions in ON. Existing tests remain unchanged.
+CMake defines ADAPTIVECORE_ENABLE_OFFICIAL_PGM=1 for the online target and its
+consumers only when enabled, and links the existing adapter static library.
 
 Consumers linking AdaptiveCoreOnline need no source changes. Manual builds that
 list implementation files must also compile the new MigrationBackend.cpp; CMake
 already includes it in the existing online library target.
+With the official option enabled, manual link lines also need the adapter object
+and its private vendored include path; CMake supplies those dependencies.
 
-Full validation completed with MinGW/GCC 15.2.0 on 2026-10-26:
+Prior refactor validation (89b6997), MinGW/GCC 15.2.0 on 2026-10-26:
 
 | Configuration | Official adapter | Passed / total CTest targets | CTest real time |
 |---|---|---:|---:|
@@ -205,11 +290,69 @@ frozen configurations/manifests, public API, native backends, official adapter a
 dependency, StorageEngine, controller and existing tests. Manifest readback/count
 validation and the unchanged CLI tests retain the historical configuration labels.
 
-## Official DynamicPGM remains future work
+## Current integration validation and limitations
 
-Index compatibility alone does not supply sorted candidate construction, cooperative
-stop opportunities or readiness semantics appropriate to the migration worker.
-Adding official DynamicPGM requires a separately approved identity/strategy/factory
-extension, construction/preparation and telemetry decisions, cancellation review,
-and bidirectional replay/cutover/lifetime validation. No such target, policy change
-or performance experiment is included here.
+Full matrix completed on 2026-12-08 with MinGW/GCC 15.2.0 and C++17:
+
+| Configuration | Official adapter | Passed / total CTest targets | CTest real time |
+|---|---|---:|---:|
+| Release | OFF | 25 / 25 | 7.80 s |
+| Debug | OFF | 25 / 25 | 51.66 s |
+| Release | ON | 26 / 26 | 7.82 s |
+| Debug | ON | 26 / 26 | 56.29 s |
+
+All four complete builds passed. The ON migration target includes all six
+directions; OFF validates explicit unavailability. These are test-suite runtimes,
+not research measurements. Logs and checks are isolated under
+`build/official_migration_20261208`, outside the historical primary directory.
+
+[OfficialMigrationBackendTests](../tests/OfficialMigrationBackendTests.cpp) adds
+availability/identity/factory checks and, with ON, the following bounded scenarios:
+
+- All six directions with a 642-entry snapshot, including INT_MIN/INT_MAX, crossing
+  the official adapter's existing buffer threshold. Pause after real construction
+  progress and during detached replay, then compare point/range/size/full contents
+  against std::map. Writes after the first Ready observation force another replay
+  and preparation round before publication. Old-generation leases remain valid
+  while post-publication requests proceed on the new generation.
+- Construction and detached-replay cancellation for every direction (12 cases),
+  retained source authority, temporary-state cleanup and successful restart with
+  no stale replay records.
+- Injected construction-hook failure on all four official edges, unchanged source
+  contents and successful restart.
+- Empty and three-key snapshots on every direction, duplicate updates, missing
+  deletes and copied binary/empty values.
+- Two foreground writers on each official edge, disjoint deterministic operations,
+  point/range checks, exact final-state comparison and replay accounting.
+
+These scenarios reuse existing hooks and synchronization. They do not change the
+protocol or prove arbitrary concurrent histories. Full suite tests retain the
+original educational-PGM parity/preparation distinction. No additional preparation
+API is invented for the official library.
+
+The installed MinGW/GCC 15.2 toolchain cannot link ASan, UBSan or TSan probes:
+libasan, libubsan and libtsan are unavailable. No sanitizer validation is claimed.
+Existing concurrency tests and the new official-edge writer/lease cases provide
+functional concurrency evidence only.
+
+Historical primary data, analysis, graphs, datasets, configurations, manifests and
+literature documents remain byte-for-byte protected. Previously protected engineering
+files that this request explicitly authorizes changing (identity mapping, strategy,
+build registration, constant-time adapter size reporting and documentation) are
+reported separately from immutable hashes. The current baseline contains 6,819
+files: 6,810 remain unchanged and nine authorized existing engineering files are
+edited; one new test file is added separately. All 6,658 primary-directory files
+retain their hashes and inventory. Of the preceding milestone's 6,812 protected
+files, 6,808 match unchanged; the four authorized source deltas are IndexChoice.h,
+the identity-only mapping in AdaptivePolicy.cpp, OfficialDynamicPGMIndex.cpp's
+scalar size accounting and OfficialDynamicPGMIndex.h's descriptive comment.
+There are no unexplained preservation mismatches. The protocol, public online
+header, Index interface, original two strategies, controller, StorageEngine,
+native B+Tree/educational PGM, vendored headers and all existing tests are unchanged.
+No source file at the frozen Git checkpoint is rewritten, and no primary sweep is
+rerun. Old adapter/integration milestone documents retain their dated evidence;
+this document and README describe the current migration capability.
+
+The completed G1–G5 results remain specific to the educational PGM-inspired backend.
+Capability validation adds no throughput, latency, memory or capacity comparison.
+AdaptiveCore remains in-memory, single-process, non-persistent and not crash-recoverable.
