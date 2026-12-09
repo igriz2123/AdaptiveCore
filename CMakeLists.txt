@@ -135,6 +135,11 @@ add_executable(OnlineMigrationTests tests/OnlineMigrationTests.cpp)
 target_link_libraries(OnlineMigrationTests PRIVATE AdaptiveCoreOnline)
 add_test(NAME OnlineMigrationTests COMMAND OnlineMigrationTests)
 
+add_executable(MultiClientMigrationTests tests/MultiClientMigrationTests.cpp)
+target_link_libraries(MultiClientMigrationTests PRIVATE AdaptiveCoreMatched)
+add_test(NAME MultiClientMigrationTests COMMAND MultiClientMigrationTests --controlled)
+set_tests_properties(MultiClientMigrationTests PROPERTIES TIMEOUT 60)
+
 add_executable(MigrationBackendTests tests/MigrationBackendTests.cpp)
 target_link_libraries(MigrationBackendTests PRIVATE AdaptiveCoreOnline)
 add_test(NAME MigrationBackendTests COMMAND MigrationBackendTests)
