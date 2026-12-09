@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "research_question": "Under the same changing workload, how do the two fixed indexes, historical synchronous adaptation and online adaptation with or without reversal cancellation compare in foreground cost, resource use and correctness?",
+  "build": {
+    "parent_checkpoint": "f84e126529909fafeb40abfe03e8e2a7eb782ec5",
+    "generator": "Ninja",
+    "type": "Release",
+    "official_pgm": false,
+    "provenance": "Build from the clean commit containing this manifest. Record HEAD, exact manifest, CMake cache, host and the SHA-256 of both executable files with the results."
+  },
+  "baselines": {
+    "fixed-bplus": ["bplus", "manual"],
+    "fixed-pgm": ["pgm", "manual"],
+    "historical": ["historical", "manual"],
+    "online-enabled": ["online", "controller"],
+    "online-disabled": ["online", "no-cancel"]
+  },
+  "workload": {
+    "generator": "PointUpdatePointV1",
+    "initial_family": "bplus",
+    "initial_entries": 2048,
+    "phase_lengths": [128, 128, 512],
+    "offered_ops_per_second": 10000,
+    "clients": 1,
+    "window_ms": 10,
+    "spin_us": 50
+  },
+  "controller": {
+    "window_operations": 64,
+    "persistence_windows": 2,
+    "cooldown_windows": 2
+  },
+  "same_trigger": {
+    "arms": {"control-online": "online", "control-forced": "forced"},
+    "start_after": 128,
+    "target": "pgm",
+    "mode": "Separate checked unpaced pair with the same completed prefix. Both arms use B+Tree as source and bulk-loaded educational PGM as target."
+  },
+  "preflight_seeds": [9000, 9001],
+  "seeds": [9020, 9021, 9022, 9023, 9024, 9025, 9026, 9027, 9028, 9029, 9030, 9031, 9032, 9033, 9034, 9035, 9036, 9037, 9038, 9039],
+  "repetitions": 20,
+  "run_order": "Serial fresh processes. Within each seed and tier rotate the starting arm by the zero-based repetition modulo the arm count. Execute timed, checked, then same-trigger tiers within each seed.",
+  "expected_runs": {"performance": 100, "checked": 100, "same_trigger": 40, "total": 240},
+  "measurement": {
+    "offered_cohort": "768 operation IDs with steady-clock origin zero and arrivals floor((id-1)*1e9/rate), same phase endpoints and full latency coverage.",
+    "common_window": "Use [0,76800000) ns for on-time completions, achieved in-window throughput and outstanding work at the deadline. Include all 768 requests in response/service quantiles and separately report drain-to-last-completion throughput.",
+    "per_phase": "Group requests by trace ID/phase, independent of their completion time. Report both service and response p50/p95/p99 and sample count per cohort.",
+    "cpu_memory": "Process CPU over engine call and separately from foreground origin through join; working set, process-lifetime peak and private commit from OS where supported. Preserve logical/event counts separately.",
+    "transition": "Report request-to-terminal cancellation cleanup, temporary-state clear, total migration, snapshot, construction, active replay, catch-up, preparation and publication where available. Report discarded replay applications and last observed construction checkpoint. Historical rebuild reports its aggregated synchronous switch duration.",
+    "checked": "Separate unpaced conflict-preserving oracle pass, with one client and the same request trace. Separate same-trigger pair shares the checked harness and triggers after the same completed prefix."
+  },
+  "validity": {
+    "hard_failure": "Retain all attempts in the ledger. Process failure, timeout, missing or invalid schema, incorrect arm, trace mismatch, final state or observed reply mismatch, migration error, parity failure or incomplete teardown make the affected run invalid. Report the paired denominator and exact reasons.",
+    "scheduler_p99_limit_ns": 1000000,
+    "scheduler": "Scheduler dispatch lateness p99 above 1 ms flags timing coverage. Report scheduler failures and give all outcome-valid paired timing as sensitivity; restrict the primary timing contrast to pairs passing the declared gate. A slow backend's queue or completion tail is part of the outcome.",
+    "cancellation": "Keep all outcome-valid seeds, including no-migration, publication-before-reversal and no-cancellation. Separate controller request/suppression from safety-guard and settlement outcomes. Conditional migration metrics keep their own denominators.",
+    "repeat_policy": "Record all attempts. No outcome-based retries, seed replacement or arm substitution."
+  },
+  "analysis": {
+    "unit": "Seed-paired run summaries, with counts, median/IQR, mean and SD. Report service and response p50/p95/p99 with sample counts, rates, CPU, memory and transition stages. Requests within a run are dependent.",
+    "primary": "Whole-trace response p99 and fixed-window completions/second. Compare enabled with each of the other four arms. Report paired mean differences with 95% BCa bootstrap intervals from 30000 seeded seed-pair resamples, signed-rank where defined and Holm adjustment over the eight primary tests.",
+    "secondary": "Service, phase, process resource and terminal/transition metrics are descriptive or exploratory. For degenerate BCa cases report paired observations and no artificial uncertainty estimate. Report exact binomial intervals for outcome proportions and exact paired discordance tests where relevant.",
+    "control": "Analyze the same-trigger pair separately with paired migration-duration and checked-harness foreground metrics. Do not combine them with scheduled primary latencies.",
+    "missingness": "Use blank as unavailable and report counts. Do not impute metric values. Report validity and coverage by arm and retain natural non-cancellations."
+  },
+  "budget": {
+    "proposed_minutes": 15,
+    "disk_reserve_mib": 256,
+    "child_timeout_seconds": 30,
+    "note": "One host and one trial process at a time. The wall/disk estimates include binary startup and CSVs, excluding compilation. A 30 s per-child watchdog bounds each invocation separately."
+  }
+}

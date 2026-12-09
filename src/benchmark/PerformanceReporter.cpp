@@ -103,14 +103,27 @@ void write_performance_results(const std::string& path, const PerformanceResult&
         fields.insert(fields.end(),{cell(w.observation_count),w.observation_count?cell(w.first_observation_ns):"",w.observation_count?cell(w.last_observation_ns):"",w.observation_count?"Observed":"Missing",cell(w.cumulative_mutations),cell(w.cumulative_replayed)});
         emit(files[3],r,std::move(fields));
     }
-    files[4] << meta_header << ",MigrationOrdinal,StartObservedNs,TerminalObservedNs,State,Reason,SourceFamily,TargetFamily,SnapshotSequence,CandidateSequence,CutoverSequence,SourceSequence,FinalSequenceLag,MaximumObservedSequenceLag,CapturedMutations,ReplayedMutations,MaximumPendingEntries,PeakRetainedLogEntries,PeakRetainedLogEstimatedBytes,SnapshotNs,BuildNs,ActiveReplayNs,CatchupWallNs,ModelPrepareNs,GateWaitNs,CutoverNs,ReaderDrainNs,ReclamationNs,TemporaryStateClearNs,MigrationTotalNs,CandidatePgmRebuildCount,ReadyDwellNs,CancelledCandidateDestructionNs,ConstructionStrategy,ReadyObservedNs,PublicationObservedUpperBoundNs\n";
+    files[4] << meta_header << ",MigrationOrdinal,StartObservedNs,TerminalObservedNs,State,Reason,SourceFamily,"
+        << (r.options.followup_transitions ? "MigrationTargetFamily" : "TargetFamily")
+        << ",SnapshotSequence,CandidateSequence,CutoverSequence,SourceSequence,FinalSequenceLag,MaximumObservedSequenceLag,CapturedMutations,ReplayedMutations,MaximumPendingEntries,PeakRetainedLogEntries,PeakRetainedLogEstimatedBytes,SnapshotNs,BuildNs,ActiveReplayNs,CatchupWallNs,ModelPrepareNs,GateWaitNs,CutoverNs,ReaderDrainNs,ReclamationNs,TemporaryStateClearNs,MigrationTotalNs,CandidatePgmRebuildCount,ReadyDwellNs,CancelledCandidateDestructionNs,ConstructionStrategy,ReadyObservedNs,PublicationObservedUpperBoundNs\n";
     for (const auto& m : r.migrations) {
         const auto& s = m.status;
         emit(files[4],r,{cell(m.generation),cell(m.start_observed_ns),cell(m.terminal_observed_ns),migration_state_name(s.state),s.reason,to_string(s.source),to_string(s.target),cell(s.snapshot_sequence),cell(s.candidate_sequence),cell(s.cutover_sequence),cell(s.source_sequence),cell(s.sequence_lag),cell(s.maximum_observed_sequence_lag),
             cell(s.captured_mutations),cell(s.replayed_mutations),cell(s.maximum_backlog),cell(s.log_peak_entries),cell(s.log_peak_estimated_bytes),cell(s.snapshot_time.count()),cell(s.build_time.count()),cell(s.replay_time.count()),s.catchup_wall_time ? cell(s.catchup_wall_time->count()) : "",s.target == IndexChoice::PGM ? cell(s.model_prepare_time.count()) : "",cell(s.cutover_lock_wait.count()),cell(s.cutover_time.count()),cell(s.reader_drain_time.count()),cell(s.reclamation_time.count()),cell(s.temporary_state_clear_time.count()),cell(s.total_time.count()),cell(s.candidate_pgm_model_rebuild_count),"","",s.target==IndexChoice::PGM?"SortedBulkConstructionPlusPreparation":"IncrementalInsertConstruction",cell(m.ready_observed_ns),cell(m.publication_observed_ns)});
     }
-    files[5] << meta_header << ",ObservationNumber,WindowNumber,ActiveFamily,Recommendation,Action,Reason\n";
-    for (const auto& d : r.decisions) emit(files[5],r,{cell(d.operation_number),cell(d.window_number),to_string(d.active_family),cell(static_cast<int>(d.recommendation)),cell(static_cast<int>(d.action)),d.reason});
+    files[5] << meta_header << ",ObservationNumber,WindowNumber,ActiveFamily,Recommendation,Action,Reason";
+    if (r.options.followup_transitions) files[5] << ",ObservedMigrationState,ObservedMigrationTarget,ObservedCutoverCommitted";
+    files[5] << '\n';
+    for (const auto& d : r.decisions) {
+        std::vector<std::string> fields{cell(d.operation_number), cell(d.window_number), to_string(d.active_family),
+            cell(static_cast<int>(d.recommendation)), cell(static_cast<int>(d.action)), d.reason};
+        if (r.options.followup_transitions) {
+            fields.push_back(migration_state_name(d.migration_state));
+            fields.push_back(d.migration_target ? to_string(*d.migration_target) : "");
+            fields.push_back(cell(d.cutover_committed));
+        }
+        emit(files[5], r, std::move(fields));
+    }
     files[6] << meta_header << ",ApplyObservedNs,ObservedMigrationOrdinal,MutationSequence\n";
     for (const auto& event : r.replay_events) emit(files[6],r,{cell(event.time_ns),cell(event.generation),cell(event.sequence)});
     files[7] << meta_header << ",StatusNominalEndNs,StatusReadStartNs,StatusReadEndNs,ObservedMigrationOrdinal,MigrationStage,SourceSequence,CandidateSequence,SequenceLag,PendingEntries,DetachedUnappliedEntries,CutoverCommitted,RetiredGenerationPresent,ActiveMutationSequence\n";
@@ -119,4 +132,35 @@ void write_performance_results(const std::string& path, const PerformanceResult&
         emit(files[7],r,{cell(p.nominal_end_ns),cell(p.read_start_ns),cell(p.read_end_ns),cell(p.generation),migration_state_name(s.state),cell(s.source_sequence),cell(s.candidate_sequence),cell(s.sequence_lag),cell(s.pending_mutations),cell(s.in_flight_replay_unapplied),cell(s.cutover_committed),cell(s.retired_generation_present),cell(p.active_mutation_sequence)});
     }
     for (auto& f : files) { f.flush(); if (!f) throw std::runtime_error("Performance CSV write failed"); }
+    if (!r.options.followup_transitions) return;
+    std::ofstream transitions(directory / "followup_transitions.csv");
+    transitions << meta_header
+        << ",TransitionOrdinal,TransitionMechanism,TriggerOperation,TransitionSource,TransitionTarget,State,Reason,"
+           "DurationNs,SnapshotNs,ConstructionNs,ActiveReplayNs,CatchupWallNs,ModelPreparationNs,PublicationNs,GateWaitNs,"
+           "CancellationToTerminalCleanupNs,TemporaryStateClearNs,SnapshotEntries,ConstructionCheckpointEntries,"
+           "DiscardedConstructionCheckpointEntries,DiscardedAppliedReplayMutations,AppliedReplayMutations,CapturedMutations,"
+           "CutoverCommitted,OldIndexReclaimed,RetiredGenerationPresent,RemainingLogEntries,RemainingPreservedEntries\n";
+    for (const auto& m : r.migrations) {
+        const auto& s = m.status;
+        const bool cancelled = s.state == MigrationState::Cancelled;
+        const auto stage = [](auto duration) { return duration.count() ? cell(duration.count()) : ""; };
+        emit(transitions, r, {cell(m.generation), "OnlineMigration", "", to_string(s.source), to_string(s.target),
+            migration_state_name(s.state), s.reason, cell(s.total_time.count()), stage(s.snapshot_time), stage(s.build_time),
+            stage(s.replay_time), s.catchup_wall_time ? cell(s.catchup_wall_time->count()) : "", stage(s.model_prepare_time),
+            s.cutover_committed ? cell(s.cutover_time.count()) : "", s.cutover_committed ? cell(s.cutover_lock_wait.count()) : "",
+            cancelled ? stage(s.cancellation_latency) : "", cell(s.temporary_state_clear_time.count()), cell(s.snapshot_entries),
+            cell(m.build_checkpoint_entries), cancelled ? cell(m.build_checkpoint_entries) : "",
+            cancelled ? cell(s.replayed_mutations) : "", cell(s.replayed_mutations), cell(s.captured_mutations),
+            cell(s.cutover_committed), cell(s.old_index_reclaimed), cell(s.retired_generation_present),
+            cell(s.log_current_entries), cell(s.preserved_value_entries)});
+    }
+    std::size_t ordinal = 0;
+    for (const auto& event : r.historical_switches) {
+        std::vector<std::string> fields{cell(++ordinal), "HistoricalSynchronousRebuild", cell(event.operation_number),
+            to_string(event.old_choice), to_string(event.new_choice), "Completed", "", cell(event.duration.count())};
+        fields.resize(28);
+        emit(transitions, r, std::move(fields));
+    }
+    transitions.flush();
+    if (!transitions) throw std::runtime_error("Follow-up transition CSV write failed");
 }

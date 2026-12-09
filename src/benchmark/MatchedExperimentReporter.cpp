@@ -109,7 +109,8 @@ void BenchmarkReporter::write_matched_csv(const std::string& output_directory,
         "FinalKeyCount,ExactReferenceEqual,LogicalMismatchCount,OperationResultMismatchCount,ExactOnceTraceExecution,"
         "LostMutationCount,DuplicateExecution,ParityViolationDetected,TeardownComplete,InitializationNs,MeasuredCallNs,TracePrepareNs,"
         "ProcessCpuUserMs,ProcessCpuSystemMs,ProcessCpuTotalMs,WorkingSetStartBytes,WorkingSetEndBytes,PeakWorkingSetBytes,ResourceMetricStatus,MeasurementEnvelopeNs,"
-        "TraceNewKeyInserts,TraceExistingKeyUpdates,TraceSuccessfulDeletes,TraceReinsertsAfterDelete,FixedPgmForegroundRebuildCount,PrivateCommitStartBytes,PrivateCommitEndBytes\n";
+        "TraceNewKeyInserts,TraceExistingKeyUpdates,TraceSuccessfulDeletes,TraceReinsertsAfterDelete,FixedPgmForegroundRebuildCount,PrivateCommitStartBytes,PrivateCommitEndBytes,"
+        "WorkloadReversalCancellationEnabled,ActiveMutationSequence,ExpectedMutationSequence\n";
     outputs[1] << metadata_header << ",Samples,AverageNs,P50Ns,P95Ns,P99Ns,MaximumNs\n";
     outputs[2] << metadata_header << ",MigrationNumber,Mechanism,SourceFamily,TargetFamily,State,MigrationStarted,MigrationCompleted,MigrationCancelled,"
         "StartOperationId,CutoverOperationId,CompletionOperationId,BoundaryIdsExact,MigrationDurationNs,SnapshotNs,BuildNs,ReplayNs,"
@@ -144,7 +145,10 @@ void BenchmarkReporter::write_matched_csv(const std::string& output_directory,
             cell(run.resources.cpu_user_ms), cell(run.resources.cpu_system_ms), cell(run.resources.cpu_total_ms),
             cell(run.resources.working_set_start_bytes), cell(run.resources.working_set_end_bytes), cell(run.resources.peak_working_set_bytes), run.resources.status, cell(run.measurement_envelope_ns),
             cell(run.trace_new_key_inserts), cell(run.trace_existing_key_updates), cell(run.trace_successful_deletes), cell(run.trace_reinserts), cell(run.fixed_pgm_foreground_rebuild_count),
-            cell(run.resources.private_commit_start_bytes), cell(run.resources.private_commit_end_bytes)});
+            cell(run.resources.private_commit_start_bytes), cell(run.resources.private_commit_end_bytes),
+            run.config.mode == MatchedMode::WorkloadDriven && run.config.configuration == MatchedConfiguration::OnlineAdaptive
+                ? cell(run.config.controller.workload_reversal_cancellation) : "",
+            cell(run.active_mutation_sequence), cell(run.expected_mutation_sequence)});
         const auto& latency = run.latency;
         emit(outputs[1], run, {cell(latency.samples), cell(latency.average_nanoseconds), cell(latency.p50_nanoseconds),
             cell(latency.p95_nanoseconds), cell(latency.p99_nanoseconds), cell(latency.maximum_nanoseconds)});

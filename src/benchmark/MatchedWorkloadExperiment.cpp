@@ -319,8 +319,14 @@ public:
             record.replay_mutations_per_second = static_cast<double>(status.replayed_mutations) * 1e9 / status.replay_time.count();
         record.parity_violation = status.reason.find("Non-contiguous") != std::string::npos ||
             status.reason.find("replay delete mismatch") != std::string::npos ||
-            (status.cutover_committed && (status.candidate_sequence != status.cutover_sequence ||
-                                         status.captured_mutations != status.replayed_mutations));
+            status.state == MigrationState::Failed ||
+            (status.state == MigrationState::Completed &&
+             (!status.cutover_committed || status.candidate_sequence != status.cutover_sequence ||
+              status.source_sequence != status.cutover_sequence || status.captured_mutations != status.replayed_mutations ||
+              !status.old_index_reclaimed)) ||
+            (status.state == MigrationState::Cancelled &&
+             (status.cutover_committed || status.retired_generation_present || status.log_current_entries ||
+              status.preserved_value_entries || status.pending_mutations));
         record.reason = status.reason;
     }
 private:
@@ -460,6 +466,12 @@ MatchedRunResult ChangingWorkloadExperiment::run_matched(const WorkloadTrace& tr
     const auto final = online ? online->range(std::numeric_limits<int>::min(), std::numeric_limits<int>::max()) : baseline->contents();
     const std::vector<Index::Entry> expected(trace.final_reference.begin(), trace.final_reference.end());
     result.exact_reference_equal = final == expected;
+    if (online) {
+        result.active_mutation_sequence = online->mutation_sequence();
+        result.expected_mutation_sequence = trace.initial_entries.size() + trace.new_key_inserts +
+            trace.existing_key_updates + trace.successful_deletes;
+        result.parity_violation = result.active_mutation_sequence != result.expected_mutation_sequence;
+    }
     result.final_key_count = final.size();
     std::map<int, std::string> actual(final.begin(), final.end());
     for (const auto& entry : trace.final_reference) {

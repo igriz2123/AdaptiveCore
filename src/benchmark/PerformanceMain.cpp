@@ -28,7 +28,8 @@ int main(int argc, char* argv[]) {
                 std::cout << "AdaptiveCorePerformanceExperiment --backend bplus|pgm|historical|online --arrival direct|unlimited|scheduled --rate OPS_PER_SECOND "
                     "--clients 1|4 --control manual|controller|no-cancel --initial bplus|pgm --target bplus|pgm --manual-start-id N "
                     "--initial-size N --phases N,N,N --seed N --window-ms N --spin-us 0..1000 --latency true|false --telemetry true|false "
-                    "--resources true|false --operation-csv true|false --sample-stride N --completion-only true|false --run-id ID --source-label LABEL --output FRESH_DIRECTORY\n";
+                    "--resources true|false --operation-csv true|false --sample-stride N --completion-only true|false "
+                    "--followup-transitions true|false --run-id ID --source-label LABEL --output FRESH_DIRECTORY\n";
                 return 0;
             }
             if (++i >= argc) throw std::invalid_argument("Missing option value");
@@ -64,6 +65,7 @@ int main(int argc, char* argv[]) {
             else if (option == "--operation-csv") o.operation_csv = boolean(value);
             else if (option == "--sample-stride") o.latency_sample_stride = number(value);
             else if (option == "--completion-only") o.completion_only_timing = boolean(value);
+            else if (option == "--followup-transitions") o.followup_transitions = boolean(value);
             else if (option == "--run-id") o.run_id = value;
             else if (option == "--source-label") o.source_label = value;
             else if (option == "--output") output = value;

@@ -33,6 +33,7 @@ int main(int argc, char* argv[]) {
                     "--initial-size N --phases N,N,N --seed N --start-after N --window N --persistence N --cooldown N "
                     "--run-id ID --source-label LABEL --output DIRECTORY "
                     "--configuration bplus|pgm|historical|online|forced --tier direct|checked|instrumented "
+                    "--reversal-cancellation true|false "
                     "--repetition N --execution-order N\n";
                 return 0;
             }
@@ -54,6 +55,11 @@ int main(int argc, char* argv[]) {
             else if (option == "--window") config.controller.window_size = number(value);
             else if (option == "--persistence") config.controller.persistence_windows = number(value);
             else if (option == "--cooldown") config.controller.cooldown_windows = number(value);
+            else if (option == "--reversal-cancellation") {
+                if (value != "true" && value != "false")
+                    throw std::invalid_argument("Reversal cancellation must be true or false");
+                config.controller.workload_reversal_cancellation = value == "true";
+            }
             else if (option == "--run-id") run_prefix = value;
             else if (option == "--source-label") config.source_label = value;
             else if (option == "--output") output = value;

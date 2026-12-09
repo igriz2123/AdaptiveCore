@@ -2,6 +2,7 @@
 #include "WorkloadTrace.h"
 #include "BenchmarkRunner.h"
 #include "ProcessResources.h"
+#include "../adaptive/AdaptiveIndex.h"
 #include "../adaptive/OnlineMigrationController.h"
 
 enum class PerformanceBackend { BPlusTree, PGM, Historical, Online };
@@ -23,6 +24,7 @@ struct PerformanceOptions {
     std::chrono::milliseconds telemetry_window{100}, settle_timeout{5000};
     bool latency_sampling = true, telemetry = true, resource_sampling = true;
     bool operation_csv = true;
+    bool followup_transitions = false;
     // Default preserves full timing. Reduced profile omits unsampled start clocks;
     // exact completion/mutation/replay windows remain, admission windows unavailable.
     std::size_t latency_sample_stride = 1;
@@ -72,6 +74,7 @@ struct PerformanceMigration {
     // Publication lies between the last Ready hook and the Draining hook.
     // These are observation bounds, not exact publication timestamps.
     std::int64_t ready_observed_ns=0, publication_observed_ns=0;
+    std::optional<std::size_t> build_checkpoint_entries;
 };
 struct PerformanceResult {
     PerformanceOptions options;
@@ -95,6 +98,7 @@ struct PerformanceResult {
     std::vector<PerformanceWindow> windows;
     std::vector<PerformanceMigration> migrations;
     std::vector<OnlineControllerDecision> decisions;
+    std::vector<AdaptiveSwitchEvent> historical_switches;
     LatencySummary scheduler_lateness, queue_delay, queue_wait, service_latency, response_latency;
     RunResources resources;
     RunResources foreground_resources; // Same OS abstraction, separately bracketed foreground CPU.

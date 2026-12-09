@@ -81,6 +81,7 @@ struct MatchedRunResult {
     bool duplicate_execution = false, parity_violation = false;
     bool teardown_complete = false;
     std::optional<std::size_t> lost_mutation_count; // Not inferred from final-state differences.
+    std::optional<std::uint64_t> active_mutation_sequence, expected_mutation_sequence;
     RunResources resources;
     std::int64_t initialization_ns = 0, measured_call_ns = 0, trace_prepare_ns = 0, measurement_envelope_ns = 0;
     std::size_t trace_new_key_inserts = 0, trace_existing_key_updates = 0, trace_successful_deletes = 0, trace_reinserts = 0;

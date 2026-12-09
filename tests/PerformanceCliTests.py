@@ -12,10 +12,42 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("cases", ROOT / "scripts/run_performance_cases.py")
 cases = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cases)
+sys.path.insert(0, str(ROOT / "scripts"))
+import run_matched_followup as followup
+
 EXECUTABLE = sys.argv.pop()
 
 
 class PerformanceCliTests(unittest.TestCase):
+    def test_followup_plan_and_matched_scheduled_schema(self):
+        manifest = json.loads((ROOT / "configs/matched_five_baseline_followup.json").read_text(encoding="utf-8"))
+        full = followup.make_plan(manifest, False)
+        self.assertEqual(len(full), 240)
+        self.assertEqual(len({case["id"] for case in full}), 240)
+        self.assertEqual(len(followup.make_plan(manifest, True)), 24)
+        manifest["workload"].update(initial_entries=32, phase_lengths=[128, 128, 128])
+        plan = followup.make_plan(manifest, True)
+        timed = [case for case in plan if case["seed"] == 9000 and case["tier"] == "performance"]
+        self.assertEqual({case["arm"] for case in timed}, set(followup.BASELINES))
+        with tempfile.TemporaryDirectory() as tmp:
+            fingerprints = set()
+            for case in timed:
+                path = Path(tmp) / case["id"]
+                subprocess.run([EXECUTABLE, *case["args"], "--output", str(path)],
+                               check=True, capture_output=True, text=True, timeout=15)
+                result = followup.check_performance(path, manifest, case)
+                fingerprints.add(result["fingerprint"])
+                self.assertEqual(result["common_window_end_ns"], 38_400_000)
+                self.assertEqual(result["common_window_completions"] + result["outstanding_at_deadline"], 384)
+                self.assertEqual([phase["samples"] for phase in result["phase_latency_ns"]], [128] * 3)
+                transitions = followup.rows(path / "followup_transitions.csv")
+                if case["arm"] == "historical":
+                    self.assertTrue(transitions)
+                    self.assertTrue(all(row["TransitionMechanism"] == "HistoricalSynchronousRebuild"
+                                        and row["DurationNs"] and not row["PublicationNs"]
+                                        and 1 <= int(row["TriggerOperation"]) <= 384 for row in transitions))
+            self.assertEqual(len(fingerprints), 1)
+
     def test_scheduled_schema_and_timestamp_arithmetic(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "performance output with spaces"

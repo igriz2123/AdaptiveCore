@@ -2,7 +2,6 @@
 #include "ArrivalScheduler.h"
 #include "../index/BPlusTree.h"
 #include "../index/PGMIndex.h"
-#include "../adaptive/AdaptiveIndex.h"
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
@@ -81,6 +80,8 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     std::size_t journal_size = 0;
     std::atomic<std::size_t> replay_size{0};
     std::atomic<std::uint64_t> generation{0};
+    std::atomic<std::size_t> build_checkpoint_entries{0};
+    std::size_t historical_setup_operations = 0;
     std::atomic<bool> stop{false};
     std::exception_ptr error;
     std::mutex error_mutex, event_mutex, backend_mutex, writer_mutex, start_mutex;
@@ -100,6 +101,8 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         if (!result.migrations.empty() && result.migrations.back().terminal_observed_ns == 0) {
             result.migrations.back().status = status;
             result.migrations.back().terminal_observed_ns = since(origin);
+            if (options.followup_transitions)
+                result.migrations.back().build_checkpoint_entries = build_checkpoint_entries.load(std::memory_order_relaxed);
         }
     };
     const auto init_started = Clock::now();
@@ -108,10 +111,11 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         const auto stage_hook = migration.on_stage;
         migration.on_stage = [&, stage_hook](MigrationState stage) {
             if (stage == MigrationState::Snapshotting) {
+                build_checkpoint_entries.store(0, std::memory_order_relaxed);
                 const auto status = online->migration_status();
                 const auto ordinal = ++generation;
                 std::lock_guard<std::mutex> lock(event_mutex);
-                result.migrations.push_back({ordinal, since(origin), 0, status});
+                result.migrations.push_back({ordinal, since(origin), 0, status, 0, 0, {}});
             }
             if (stage == MigrationState::ReadyToCutover || stage == MigrationState::DrainingOldReaders) {
                 const auto observed = since(origin);
@@ -124,6 +128,13 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
             }
             if (stage_hook) stage_hook(stage);
         };
+        if (options.followup_transitions) {
+            const auto build_hook = migration.on_build_progress;
+            migration.on_build_progress = [&, build_hook](std::size_t entries) {
+                build_checkpoint_entries.store(entries, std::memory_order_relaxed);
+                if (build_hook) build_hook(entries);
+            };
+        }
         const auto replay_hook = migration.on_replay_progress;
         if (options.telemetry || replay_hook) migration.on_replay_progress = [&, replay_hook](std::uint64_t sequence, std::size_t remaining) {
             if (options.telemetry) {
@@ -159,6 +170,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
                 if (options.initial == IndexChoice::PGM) adaptive.find(trace.initial_entries.front().first);
                 else adaptive.range(trace.initial_entries.front().first, trace.initial_entries.front().first);
             }
+            historical_setup_operations = adaptive.operation_count();
         }
     }
     result.initialization_ns = since(init_started);
@@ -289,6 +301,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     const auto settle_started = Clock::now();
     try {
         if (online && !online->wait_for_migration(options.settle_timeout)) {
+            if (options.followup_transitions) throw std::runtime_error("Follow-up migration failed to settle");
             online->cancel_migration(); // Settlement cleanup, not workload-reversal ablation.
             if (!online->wait_for_migration(options.settle_timeout)) throw std::runtime_error("Online worker failed to settle");
         }
@@ -336,6 +349,13 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         result.exact_once = std::all_of(result.samples.begin(), result.samples.end(), [](const auto& r) { return r.executions == 1; });
         if (options.backend == PerformanceBackend::PGM) result.fixed_pgm_foreground_rebuilds = static_cast<PGMIndex*>(native.get())->model_rebuild_count_for_testing() - pgm_initial;
         if (controller) result.decisions = controller->decision_events();
+        if (options.followup_transitions && options.backend == PerformanceBackend::Historical) {
+            for (auto event : static_cast<AdaptiveIndex&>(*native).switch_events()) {
+                if (event.operation_number <= historical_setup_operations) continue;
+                event.operation_number -= historical_setup_operations;
+                result.historical_switches.push_back(std::move(event));
+            }
+        }
     }
     result.validation_ns = since(validation_started);
     controller.reset(); online.reset(); native.reset(); // Joins migration worker before any captured state dies.

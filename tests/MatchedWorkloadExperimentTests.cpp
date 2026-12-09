@@ -20,6 +20,12 @@ void correct(const MatchedRunResult& result, const WorkloadTrace& trace) {
     CHECK(result.trace_execution_complete && !result.duplicate_execution && !result.parity_violation);
     CHECK(result.teardown_complete);
     CHECK(!result.lost_mutation_count); // Final equality cannot prove mutation provenance.
+    if (result.config.configuration == MatchedConfiguration::OnlineAdaptive) {
+        CHECK(result.active_mutation_sequence.has_value());
+        CHECK(result.active_mutation_sequence == result.expected_mutation_sequence);
+    } else {
+        CHECK(!result.active_mutation_sequence && !result.expected_mutation_sequence);
+    }
     CHECK(result.total_ns >= result.foreground_ns && result.foreground_ns > 0);
     CHECK(std::isfinite(result.foreground_operations_per_second));
     CHECK(result.foreground_operations_per_second > 0);
