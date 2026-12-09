@@ -37,7 +37,7 @@ def one_csv(path):
 def expanded_case(case, defaults):
     workload = {**WORKLOAD, **defaults.get("workload", {}), **case.get("workload", {})}
     execution = {**EXECUTION, **defaults.get("execution", {}), **case.get("execution", {})}
-    if set(workload) != set(WORKLOAD) or set(execution) - (set(EXECUTION) | {"reversal", "cancel"}):
+    if set(workload) != set(WORKLOAD) or set(execution) - (set(EXECUTION) | {"reversal", "cancel", "pressure-validation"}):
         raise ValueError("Unknown workload/execution configuration key")
     return workload, execution
 
@@ -86,7 +86,7 @@ def verify(directory, workload):
     return {"metadata": metadata, **result}
 
 
-def execute_plan(executable, root, plan, source_label, timeout=60):
+def execute_plan(executable, root, plan, source_label, timeout=60, *, order_offset=0):
     if plan.get("schema_version") != 1 or plan.get("purpose") not in ("pilot", "calibration"):
         raise ValueError("Only explicitly labelled pilot/calibration plans may execute")
     cases = plan["cases"]
@@ -105,7 +105,8 @@ def execute_plan(executable, root, plan, source_label, timeout=60):
         command = [str(Path(executable).resolve())]
         for key, value in {**workload, **execution}.items():
             command.extend([f"--{key}", str(value).lower() if isinstance(value, bool) else str(value)])
-        command.extend(["--run-id", name, "--source-label", source_label, "--execution-order", str(position+1), "--output", str(directory.resolve())])
+        command.extend(["--run-id", name, "--source-label", source_label, "--execution-order",
+                        str(order_offset + position + 1), "--output", str(directory.resolve())])
         entry = {"name": name, "command": command, "workload": workload, "execution": execution, "exit_status": None}
         manifest.append(entry)
         manifest_path = root / "execution_manifest.json"

@@ -104,7 +104,7 @@ void write_performance_results(const std::string& path, const PerformanceResult&
         emit(files[3],r,std::move(fields));
     }
     files[4] << meta_header << ",MigrationOrdinal,StartObservedNs,TerminalObservedNs,State,Reason,SourceFamily,"
-        << (r.options.followup_transitions ? "MigrationTargetFamily" : "TargetFamily")
+        << (r.options.followup_transitions || r.options.pressure_validation ? "MigrationTargetFamily" : "TargetFamily")
         << ",SnapshotSequence,CandidateSequence,CutoverSequence,SourceSequence,FinalSequenceLag,MaximumObservedSequenceLag,CapturedMutations,ReplayedMutations,MaximumPendingEntries,PeakRetainedLogEntries,PeakRetainedLogEstimatedBytes,SnapshotNs,BuildNs,ActiveReplayNs,CatchupWallNs,ModelPrepareNs,GateWaitNs,CutoverNs,ReaderDrainNs,ReclamationNs,TemporaryStateClearNs,MigrationTotalNs,CandidatePgmRebuildCount,ReadyDwellNs,CancelledCandidateDestructionNs,ConstructionStrategy,ReadyObservedNs,PublicationObservedUpperBoundNs\n";
     for (const auto& m : r.migrations) {
         const auto& s = m.status;
@@ -132,6 +132,20 @@ void write_performance_results(const std::string& path, const PerformanceResult&
         emit(files[7],r,{cell(p.nominal_end_ns),cell(p.read_start_ns),cell(p.read_end_ns),cell(p.generation),migration_state_name(s.state),cell(s.source_sequence),cell(s.candidate_sequence),cell(s.sequence_lag),cell(s.pending_mutations),cell(s.in_flight_replay_unapplied),cell(s.cutover_committed),cell(s.retired_generation_present),cell(p.active_mutation_sequence)});
     }
     for (auto& f : files) { f.flush(); if (!f) throw std::runtime_error("Performance CSV write failed"); }
+    if (r.options.pressure_validation) {
+        std::ofstream proof(directory / "pressure_validation.csv");
+        proof << "TraceFingerprint,FinalActiveFamily,State,CutoverCommitted,OldIndexReclaimed,RetiredGenerationPresent,"
+                 "RemainingPending,RemainingDetached,RemainingLog,RemainingPreserved,Valid\n";
+        if (r.options.backend == PerformanceBackend::Online && r.migrations.size() == 1) {
+            const auto& m = r.migrations.front().status;
+            row(proof, {cell(r.fingerprint), r.final_active_family ? to_string(*r.final_active_family) : "",
+                migration_state_name(m.state), cell(m.cutover_committed), cell(m.old_index_reclaimed),
+                cell(m.retired_generation_present), cell(m.pending_mutations), cell(m.in_flight_replay_entries),
+                cell(m.log_current_entries), cell(m.preserved_value_entries), cell(performance_result_valid(r))});
+        }
+        proof.flush();
+        if (!proof) throw std::runtime_error("Pressure validation CSV write failed");
+    }
     if (!r.options.followup_transitions) return;
     std::ofstream transitions(directory / "followup_transitions.csv");
     transitions << meta_header

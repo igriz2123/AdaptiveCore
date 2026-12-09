@@ -1,4 +1,5 @@
 import importlib.util
+import csv
 import json
 from pathlib import Path
 import sys
@@ -13,6 +14,27 @@ EXECUTABLE = sys.argv.pop()
 
 
 class ResearchPilotCliTests(unittest.TestCase):
+    def test_pressure_checks_authority_and_terminal_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "pressure"
+            plan = {"schema_version": 1, "purpose": "calibration",
+                    "defaults": {"workload": {"initial-size": 64, "operations": 128, "rate": 10000},
+                                 "execution": {"pressure-validation": True}},
+                    "cases": [{"name": "forward"}, {"name": "reverse", "execution": {"initial": "pgm"}}]}
+            ledger = pilots.execute_plan(EXECUTABLE, output, plan, "test")
+            self.assertEqual(ledger[0]["fingerprint"], ledger[1]["fingerprint"])
+            for entry, target in zip(ledger, ("PGM", "BPlusTree")):
+                run = output / entry["name"]
+                proof = pilots.one_csv(run / "pressure_validation.csv")
+                self.assertEqual(proof["Valid"], "true")
+                self.assertEqual(proof["CutoverCommitted"], "true")
+                self.assertEqual(proof["FinalActiveFamily"], target)
+                self.assertEqual(proof["OldIndexReclaimed"], "true")
+                self.assertEqual(proof["RemainingLog"], "0")
+                with (run / "performance_migrations.csv").open(newline="") as stream:
+                    header = next(csv.reader(stream))
+                    self.assertEqual(len(header), len(set(header)))
+
     def test_metadata_sampled_windows_and_reversal(self):
         plan = {"schema_version": 1, "purpose": "pilot",
                 "defaults": {"workload": {"initial-size": 128, "operations": 256, "rate": 100000}},

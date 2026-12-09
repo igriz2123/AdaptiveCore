@@ -25,6 +25,7 @@ struct PerformanceOptions {
     bool latency_sampling = true, telemetry = true, resource_sampling = true;
     bool operation_csv = true;
     bool followup_transitions = false;
+    bool pressure_validation = false;
     // Default preserves full timing. Reduced profile omits unsampled start clocks;
     // exact completion/mutation/replay windows remain, admission windows unavailable.
     std::size_t latency_sample_stride = 1;
@@ -105,6 +106,7 @@ struct PerformanceResult {
     std::optional<std::size_t> fixed_pgm_foreground_rebuilds;
     IndexChoice actual_initial_family = IndexChoice::BPlusTree;
     std::optional<std::uint64_t> final_active_mutation_sequence, expected_active_mutation_sequence;
+    std::optional<IndexChoice> final_active_family;
 };
 
 // Relative steady-clock nanoseconds, operation 1 arrives at origin.

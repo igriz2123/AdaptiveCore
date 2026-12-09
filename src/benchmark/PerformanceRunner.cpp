@@ -56,6 +56,9 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         (options.control != PerformanceControl::Manual && options.control != PerformanceControl::Controller && options.control != PerformanceControl::ControllerNoCancellation) ||
         (options.backend != PerformanceBackend::Online && options.control != PerformanceControl::Manual))
         throw std::invalid_argument("Invalid backend/arrival/control mode combination");
+    if (options.pressure_validation && (options.control != PerformanceControl::Manual ||
+        options.followup_transitions || (options.backend == PerformanceBackend::Online && !options.telemetry)))
+        throw std::invalid_argument("Pressure validation requires manual mode and online telemetry");
     if (!options.latency_sample_stride || (options.completion_only_timing && !options.latency_sampling) ||
         options.run_id.empty() || trace.initial_entries.empty() || trace.operations.empty() ||
         (options.clients != 1 && options.clients != 4) || (options.arrival == ArrivalMode::Direct && options.clients != 1) ||
@@ -342,6 +345,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         if (online) {
             result.final_active_mutation_sequence = online->mutation_sequence();
             result.expected_active_mutation_sequence = trace.initial_entries.size() + result.new_key_inserts + result.overwrites + result.successful_deletes;
+            if (options.pressure_validation) result.final_active_family = online->current_choice();
         }
         std::map<int, std::string> actual(final.begin(), final.end());
         for (const auto& entry : reference) { const auto it = actual.find(entry.first); if (it == actual.end() || it->second != entry.second) ++result.final_mismatches; }
@@ -434,6 +438,14 @@ std::vector<PerformanceWindow> build_performance_windows(const PerformanceResult
 bool performance_result_valid(const PerformanceResult& r) {
     if (!r.exact_final_state || !r.exact_once || r.journal_result_mismatches || r.final_mismatches || !r.teardown_complete) return false;
     if (r.options.backend == PerformanceBackend::Online && (!r.final_active_mutation_sequence || !r.expected_active_mutation_sequence || r.final_active_mutation_sequence != r.expected_active_mutation_sequence)) return false;
+    if (r.options.pressure_validation && r.options.backend == PerformanceBackend::Online) {
+        if (r.migrations.size() != 1 || !r.final_active_family) return false;
+        const auto& s = r.migrations.front().status;
+        if (s.pending_mutations || s.in_flight_replay_entries || s.log_current_entries ||
+            s.preserved_value_entries || s.retired_generation_present) return false;
+        if (s.state == MigrationState::Completed && (!s.old_index_reclaimed || *r.final_active_family != s.target)) return false;
+        if (s.state == MigrationState::Cancelled && (s.cutover_committed || *r.final_active_family != s.source)) return false;
+    }
     for (const auto& m : r.migrations) {
         const auto& s = m.status;
         if (s.state == MigrationState::Failed || !terminal(s.state)) return false;

@@ -8,6 +8,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
 import research_telemetry as telemetry
 import make_final_research_manifest as manifest
+import g5_pressure as pressure
 
 
 def observation(end, lag=4, nominal=5, stage="CatchingUp"):
@@ -18,6 +19,22 @@ def observation(end, lag=4, nominal=5, stage="CatchingUp"):
 
 
 class TelemetryTests(unittest.TestCase):
+    def test_pressure_plan_bounds_pairing_and_rotation(self):
+        path = Path(__file__).resolve().parents[1] / "configs/g5_pressure_study.json"
+        design = json.loads(path.read_bytes())
+        full = pressure.plan(design)
+        self.assertEqual(len(full), 320)
+        self.assertEqual(len({r["name"] for r in full}), 320)
+        self.assertEqual(len(pressure.plan(design, True)), 8)
+        self.assertNotEqual(full[0]["cell_id"], full[16]["cell_id"])
+        paired = [r for r in full[:16] if r["cell_id"] == full[0]["cell_id"]]
+        self.assertEqual(len(paired), 4)
+        self.assertTrue(all(r["workload"] == paired[0]["workload"] for r in paired))
+        bad = copy.deepcopy(design)
+        bad["endpoints"][0]["rate"] = 160000
+        with self.assertRaises(ValueError):
+            pressure.plan(bad)
+
     def test_fixed_windows_irregular_observations(self):
         base = [{"IntervalStartNs": str(i*5), "IntervalEndNs": str((i+1)*5),
                  **{k:"1" for k in telemetry.COUNTS}} for i in range(6)]

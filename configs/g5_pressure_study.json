@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "source_checkpoint": "5d6ad7bde399c75a8fdd94d2baf7e16f7e833ae9",
+  "binary": "AdaptiveCoreResearchPilot, Release, Ninja, C++17; educational PGM; ADAPTIVECORE_ENABLE_OFFICIAL_PGM=OFF",
+  "provenance": "Build from the clean commit containing this manifest. Preserve SHA-256 of the exact manifest and executable, CMake cache, Git HEAD, exact commands and child ledgers.",
+  "calibration_seeds": [9101],
+  "seeds": [9120, 9121, 9122, 9123, 9124, 9125, 9126, 9127, 9128, 9129, 9130, 9131, 9132, 9133, 9134, 9135, 9136, 9137, 9138, 9139],
+  "shapes": {
+    "overwrite": [0, 500, 9000, 500],
+    "delete-heavy": [0, 4500, 1000, 4500]
+  },
+  "shape_order": ["point-read", "new-insert", "overwrite", "successful-delete"],
+  "workload": "ResearchUniformOwnedKeysV1, one client, 32-byte values, sequential initial keys and pseudouniform live-key selection. Reuse deleted keys. All selected traces are writes to reduce foreground read-triggered PGM preparation and keep nominal population stable; delete-heavy inserts can reinsert keys. A trace continues through its full independent scheduled horizon even after migration terminates.",
+  "calibration_cells": [
+    {"id": "ow16k10", "shape": "overwrite", "size": 16384, "rate": 10000, "seconds": 4, "sources": ["bplus"]},
+    {"id": "del16k20", "shape": "delete-heavy", "size": 16384, "rate": 20000, "seconds": 4, "sources": ["bplus"]},
+    {"id": "ow64k40", "shape": "overwrite", "size": 65536, "rate": 40000, "seconds": 2, "sources": ["pgm"]},
+    {"id": "ow64k80", "shape": "overwrite", "size": 65536, "rate": 80000, "seconds": 2, "sources": ["pgm"]}
+  ],
+  "endpoints": [
+    {"id": "ow16k10", "shape": "overwrite", "size": 16384, "rate": 10000, "seconds": 4, "sources": ["bplus", "pgm"]},
+    {"id": "ow16k40", "shape": "overwrite", "size": 16384, "rate": 40000, "seconds": 4, "sources": ["bplus", "pgm"]},
+    {"id": "del16k20", "shape": "delete-heavy", "size": 16384, "rate": 20000, "seconds": 4, "sources": ["bplus", "pgm"]},
+    {"id": "ow64k40", "shape": "overwrite", "size": 65536, "rate": 40000, "seconds": 2, "sources": ["pgm"]},
+    {"id": "ow64k80", "shape": "overwrite", "size": 65536, "rate": 80000, "seconds": 2, "sources": ["pgm"]}
+  ],
+  "expected_runs": 320,
+  "run_order": "One fresh process at a time. Seed blocks rotate the order of the cells and the arms within each cell. Each source runs its fixed control and an online manual migration to the other family. Identical trace fingerprints required within a cell/seed. Manual start before executing the operation offered at 100 ms.",
+  "limits": {
+    "max_pending": 4096,
+    "deadline_ms": 6000,
+    "settle_ms": 2000,
+    "child_seconds": 18,
+    "max_operations": 320000,
+    "max_logical_entries": 110000,
+    "peak_working_set_mib": 256,
+    "raw_disk_mib": 4096,
+    "total_seconds": 5400
+  },
+  "measurement": "Origin-anchored 1 ms event windows; all events counted, with observations bucketed by actual read end. Report applied replay only over named complete intervals. A caught-up or preparation-limited target can have little replay despite substantial offered load. Latency sampled deterministically at stride 32, with at least 100 samples for reported p99. OS CPU and memory cover the process envelope, including harness costs.",
+  "validity": "Keep outcome-valid fast or guard-terminated runs and reasons. Timing coverage needs scheduled dispatch duration error <=1% and sampled dispatch p99 <=2 ms; paired timing contrasts need both sides. Trajectories use the existing >=10 load windows, >=3 observed active windows, >=80% observed load-window coverage, >=1 replay-event window, successful/captured mutations and exact state gates. Stronger exposure needs >=3 complete offered-period 1 ms bins with CatchingUp, observed positive lag and replay events. This remains observed work, not continuous replay occupancy. Trend summaries require >=10 active windows. Report all missingness.",
+  "outcomes": "Use existing conservative Ready/publication bounds and cutover/final sequences for CONVERGED_DURING_LOAD, CONVERGED_AFTER_QUIESCENCE, CONVERGED_DURING_OFFERED_BACKLOG_DRAIN and ambiguous boundaries. Separate BACKLOG_LIMIT_CANCELLED, TIMEOUT_CANCELLED and inferred settlement timeout from watchdog, invalid and unattempted jobs. Report pre-replay guard failures separately from failures after replay progress.",
+  "analysis": "Count each outcome over all valid attempts with exact 95% binomial intervals. Pair direction comparisons within the same cell and rates within equal shape/size/horizon, with exact paired discordance on during-load outcomes. Primary contrasts are B+Tree-source 10k vs 40k, PGM-source 16k 10k vs 40k, and PGM-source 64k 40k vs 80k, all overwrite. Apply Holm to these three outcome tests. Use median/IQR and paired mean differences with 30,000 deterministic seed-pair BCa resamples for lag, stage duration and matched fixed-versus-online cost as exploratory. Retain finite outcome denominators independently of coverage. Do not fit an intrinsic capacity threshold.",
+  "budget": "320 child runs, 160 migration attempts and 160 fixed controls with 20 paired seeds. Cap each child at 18 seconds including setup/drain/output, budget 90 minutes for the serial sweep plus compilation, and reserve 4 GiB for raw output. Workload limits bound trace allocation and logical growth. The 256 MiB OS peak and disk checks stop subsequent jobs after a child returns and are not an OS allocator cap."
+}

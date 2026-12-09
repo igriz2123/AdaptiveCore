@@ -168,6 +168,18 @@ void test_backlog_and_worker_failure() {
     CHECK(index.migration_status().reason == "delta backlog limit");
     CHECK(index.size() == 5);
     CHECK(index.current_choice() == IndexChoice::BPlusTree);
+    const auto boundary = index.mutation_sequence();
+    const auto cancelled = index.migration_status();
+    CHECK(!cancelled.cutover_committed && !cancelled.retired_generation_present);
+    CHECK(!cancelled.pending_mutations && !cancelled.in_flight_replay_entries &&
+          !cancelled.log_current_entries && !cancelled.preserved_value_entries);
+    CHECK(index.start_migration(IndexChoice::PGM));
+    CHECK(index.wait_for_migration(5s));
+    const auto restarted = index.migration_status();
+    CHECK(restarted.state == MigrationState::Completed && restarted.old_index_reclaimed);
+    CHECK(restarted.snapshot_sequence == boundary && restarted.cutover_sequence == boundary);
+    CHECK(!restarted.captured_mutations && !restarted.replayed_mutations);
+    check_contents(index, {{0,"v"},{1,"v"},{2,"v"},{3,"v"},{4,"v"}});
 
     OnlineMigrationOptions failing;
     failing.on_stage = [](MigrationState state) {
