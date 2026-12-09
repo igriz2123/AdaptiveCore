@@ -13,6 +13,7 @@ struct ResearchWorkloadSpec {
     std::size_t value_bytes = 32;
     std::uint32_t seed = 2026;
     bool reuse_deleted_keys = true;
+    bool hot_keys = false;
     std::size_t prefix_operations = 0;
     std::array<unsigned,6> prefix_bps{2000,0,1000,6000,1000,0};
 };

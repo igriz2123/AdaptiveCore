@@ -53,15 +53,20 @@ ResearchWorkload generate_research_workload(const ResearchWorkloadSpec& s) {
     std::vector<TraceOperation> requests;requests.reserve(s.total_operations);
     for(std::size_t i=0;i<s.total_operations;++i) {
         const auto c=i%s.clients;auto& keys=live[c];auto& dead=deleted[c];
+        const auto pick = [&] {
+            if (s.hot_keys && rng() % 10 < 9)
+                return rng() % std::max<std::size_t>(1, keys.size() / 10);
+            return rng() % keys.size();
+        };
         ChangingWorkloadRequest request{OperationType::PointLookup,0,0,{}};
         if(keys.empty() && kinds[i]!=2 && kinds[i]!=5)throw std::invalid_argument("Client key pool exhausted by this deterministic mix; increase initial population");
         switch(kinds[i]) {
         case 0: {
             const bool hit=rng()%10000<s.point_hit_bps;
-            request.key=hit?keys[rng()%keys.size()]:-static_cast<int>(i+1);
+            request.key=hit?keys[pick()]:-static_cast<int>(i+1);
             w.point_hits+=hit;w.point_misses+=!hit;break;
         }
-        case 1: request.operation=OperationType::RangeQuery;request.key=keys[rng()%keys.size()];
+        case 1: request.operation=OperationType::RangeQuery;request.key=keys[pick()];
             request.upper_key=request.key+static_cast<int>((s.initial_population*s.range_selectivity_bps+9999)/10000);break;
         case 2: {
             request.operation=OperationType::Insert;
@@ -69,9 +74,9 @@ ResearchWorkload generate_research_workload(const ResearchWorkloadSpec& s) {
             else {request.key=next[c];next[c]+=static_cast<int>(s.clients);}
             keys.push_back(request.key);request.value=value();++population;w.peak_population=std::max(w.peak_population,population);break;
         }
-        case 3: request.operation=OperationType::Insert;request.key=keys[rng()%keys.size()];request.value=value();break;
+        case 3: request.operation=OperationType::Insert;request.key=keys[pick()];request.value=value();break;
         case 4: {
-            request.operation=OperationType::Delete;auto position=rng()%keys.size();request.key=keys[position];
+            request.operation=OperationType::Delete;auto position=pick();request.key=keys[position];
             dead.push_back(request.key);keys[position]=keys.back();keys.pop_back();--population;break;
         }
         case 5: request.operation=OperationType::Delete;request.key=-static_cast<int>(i+1);break;
@@ -79,7 +84,7 @@ ResearchWorkload generate_research_workload(const ResearchWorkloadSpec& s) {
         requests.push_back({i+1,s.prefix_operations&&i>=s.prefix_operations?2U:1U,std::move(request)});
     }
     w.trace=prepare_workload_trace(std::move(initial),std::move(requests),s.seed);
-    w.trace.generator="ResearchUniformOwnedKeysV1";
+    w.trace.generator=s.hot_keys ? "ResearchHotOwnedKeysV1" : "ResearchUniformOwnedKeysV1";
     if(w.trace.new_key_inserts!=w.operation_counts[2]||w.trace.existing_key_updates!=w.operation_counts[3]||w.trace.successful_deletes!=w.operation_counts[4])
         throw std::logic_error("Research mutation composition mismatch");
     return w;
@@ -100,7 +105,8 @@ void write_research_workload_metadata(const std::string& directory,const Researc
     if(mutations) {f<<overall[3]/mutations;}
     f<<',';
     if(mutations)f<<overall[4]/mutations;
-    f<<','<<s.value_bytes<<",PseudoUniformModuloOwnedLiveKeys,"<<s.point_hit_bps<<','<<s.range_selectivity_bps<<",NominalWidthRelativeToInitialKeyDomain,"<<s.reuse_deleted_keys;
+    f<<','<<s.value_bytes<<','<<(s.hot_keys ? "NinetyPercentFirstDecileLiveSlots" : "PseudoUniformModuloOwnedLiveKeys")<<','
+     <<s.point_hit_bps<<','<<s.range_selectivity_bps<<",NominalWidthRelativeToInitialKeyDomain,"<<s.reuse_deleted_keys;
     for(auto n:w.operation_counts)f<<','<<n;
     f<<','<<w.trace.reinsert_after_delete<<','<<w.point_hits<<','<<w.point_misses<<','<<w.peak_population<<','<<w.trace.final_reference.size()<<'\n';
     f.flush();if(!f)throw std::runtime_error("Research metadata write failed");

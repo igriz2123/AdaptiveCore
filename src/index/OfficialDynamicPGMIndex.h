@@ -18,6 +18,8 @@ public:
     bool erase(int key) override;
     std::vector<Entry> range(int lower_key, int upper_key) const override;
     std::size_t size() const override;
+    std::size_t model_bytes() const;
+    std::size_t structure_bytes() const;
 
 private:
     struct Impl;

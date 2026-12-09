@@ -83,17 +83,33 @@ def timed(path, case):
                     "Publication occurred without parity or reclamation")
         else:
             require(transition["CutoverCommitted"] == "false", "A cancelled migration published")
-    if options["control"] == "manual":
+    if options.get("control", "manual") == "manual":
         require(len(migrations) == (1 if options["backend"] == "online" else 0), "Manual trigger count differs")
         if migrations:
             require(migrations[0]["SourceFamily"] == case["initial"]
                     and migrations[0]["MigrationTargetFamily"] == case["target"], "Wrong migration edge")
     decisions = rows(path / "performance_controller.csv")
+    if options.get("backend-comparison") == "true":
+        proof, = rows(path / "backend_comparison.csv")
+        expected_family = case["initial"]
+        if migrations and migrations[0]["State"] == "Completed":
+            expected_family = case["target"]
+        require(proof["CheckedReplies"] == options["checked-replies"] and proof["ReplyMismatches"] == "0"
+                and proof["FinalActiveFamily"] == expected_family and not decisions
+                and run["SequentialOracleEqualDiagnostic"] == "true", "Backend comparison oracle or authority differs")
+        require(all(op["OperationKind"] in ("point", "range", "insert", "overwrite", "delete", "missing_delete")
+                    for op in ops), "Invalid operation classification")
+        if migrations:
+            require(run["ManualStartOperationId"] == str(options["start-id"])
+                    and int(migrations[0]["SnapshotSequence"]) ==
+                    int(run["InitialEntries"]) + sum(bool(op["LogicalMutationSequence"])
+                                                      for op in ops[:int(options["start-id"]) - 1]),
+                    "Explicit migration did not start at the matched trace boundary")
     reversal = next((row for row in decisions if row["Action"] == "2"
                      or "disabled by ablation" in row["Reason"]), None)
     explicit = [item for item in transitions if item["State"] == "Cancelled"
                 and item["Reason"] == "explicit cancellation"]
-    if options["control"] == "no-cancel":
+    if options.get("control") == "no-cancel":
         require(not explicit and all(row["Action"] != "2" for row in decisions),
                 "Suppressed arm attempted cancellation")
     deadline = count * 10**9 // rate
@@ -140,8 +156,12 @@ def execute(spec, manifest, build, output):
             and all(c["id"].replace("-", "").isalnum() for c in cases), "Invalid job manifest")
     require(budget["wall_seconds"] <= 3600 and budget["raw_bytes"] <= 2**31
             and 0 < budget["job_timeout_seconds"] < budget["wall_seconds"], "Invalid resource limits")
-    require(git("rev-parse", "HEAD") == spec["source_commit"] and
-            not git("status", "--porcelain", "--untracked-files=no"), "Tracked benchmark checkout differs")
+    require(git("rev-parse", "HEAD") == spec["source_commit"], "Base source commit differs")
+    frozen = spec.get("source_files", {})
+    changed = set(git("diff", "--name-only", "HEAD").splitlines())
+    require(changed <= frozen.keys() and all(digest(ROOT / name) == digest_value
+                                            for name, digest_value in frozen.items()),
+            "Tracked benchmark checkout differs from frozen source")
     output.mkdir(parents=True, exist_ok=False)
     require(shutil.disk_usage(output).free > budget["raw_bytes"], "Insufficient disk space")
     cache = build / "CMakeCache.txt"
@@ -152,6 +172,10 @@ def execute(spec, manifest, build, output):
     binaries = {tier: build / (name + suffix) for tier, name in
                 (("timed", "AdaptiveCorePerformanceExperiment"), ("checked", "AdaptiveCoreMatchedExperiment"))
                 if any(c["tier"] == tier for c in cases)}
+    if frozen:
+        binaries = {tier: build / ("AdaptiveCoreResearchPilot" + suffix) for tier in binaries}
+        require(all(digest(path) == spec["executable_sha256"] for path in binaries.values()),
+                "Benchmark binary differs from frozen preflight binary")
     shutil.copyfile(manifest, output / "manifest.json")
     shutil.copyfile(cache, output / "build_cache.txt")
     dump(output / "launch.json", {
@@ -168,7 +192,8 @@ def execute(spec, manifest, build, output):
     with (output / "ledger.jsonl").open("x", encoding="utf-8") as ledger:
         for order, case in enumerate(cases, 1):
             elapsed = time.monotonic() - started
-            if elapsed + budget["job_timeout_seconds"] > budget["wall_seconds"] or raw >= budget["raw_bytes"]:
+            if (elapsed + budget["job_timeout_seconds"] > budget["wall_seconds"]
+                    or raw + budget.get("max_job_bytes", 0) >= budget["raw_bytes"]):
                 exit_code = 2
                 break
             path = work / case["id"]
@@ -182,22 +207,31 @@ def execute(spec, manifest, build, output):
                                            timeout=budget["job_timeout_seconds"])
                 receipt["exit"] = child.returncode
                 require(not child.returncode, "Child process returned failure")
-                data = (checked if case["tier"] == "checked" else timed)(path, case)
+                data = (checked if case["tier"] == "checked" and not frozen else timed)(path, case)
                 key = (case["cell"], case["seed"])
                 require(fingerprints.setdefault(key, data["fingerprint"]) == data["fingerprint"],
                         "Workload fingerprints differ across paired arms or tiers")
+                expected = case.get("expected_fingerprint")
+                require(expected is None or data["fingerprint"] == expected, "Frozen workload fingerprint differs")
                 receipt.update(data)
             except subprocess.TimeoutExpired:
                 receipt.update(exit=124, error="watchdog")
             except (ValueError, OSError, KeyError, StopIteration) as error:
                 receipt["error"] = str(error)
-            raw += sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
-            raw += (work / (case["id"] + ".log")).stat().st_size
+            job_bytes = sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+            job_bytes += (work / (case["id"] + ".log")).stat().st_size
+            raw += job_bytes
+            if job_bytes > budget.get("max_job_bytes", budget["raw_bytes"]):
+                receipt["error"] = "per-job output budget"
+                exit_code = 2
             receipt.update(wall_seconds=time.monotonic() - before, cumulative_job_bytes=raw)
             ledger.write(json.dumps(receipt) + "\n")
             ledger.flush()
             print(case["id"], receipt.get("error", receipt.get("first_terminal", "checked")),
                   receipt.get("first_cancelled", ""), flush=True)
+            if exit_code == 2:
+                order += 1
+                break
             if "error" in receipt and spec["scope"] != "preflight":
                 exit_code = 1
                 break

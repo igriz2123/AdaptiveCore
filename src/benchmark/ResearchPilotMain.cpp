@@ -9,7 +9,7 @@
 int main(int argc,char* argv[]) {
     try {
         std::map<std::string,std::string> args;
-        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation"};
+        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only"};
         for(int i=1;i<argc;++i) {
             std::string key=argv[i];
             if(key=="--help") {std::cout<<"ResearchPilot: --output FRESH_DIRECTORY --initial-size N --operations N --clients 1|4 --rate R --reads-bps N --ranges-bps N --inserts-bps N --overwrites-bps N --deletes-bps N --failed-deletes-bps N --value-bytes N --seed N --profile latency|convergence|full|bare --sample-stride N --initial bplus|pgm --reversal snapshot|build|early-replay|late-replay|ready --cancel true|false\n";return 0;}
@@ -26,21 +26,39 @@ int main(int argc,char* argv[]) {
         s.prefix_operations=number("prefix-operations",0);
         const std::array<std::string,6> prefix_keys{"prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps"};
         for(std::size_t k=0;k<6;++k)s.prefix_bps[k]=number(prefix_keys[k],s.prefix_bps[k]);
-        const auto output=get("output","");if(output.empty()||std::filesystem::exists(output))throw std::runtime_error("Specify a fresh output directory");
+        const auto key_selection = get("key-selection", "uniform");
+        if (key_selection != "uniform" && key_selection != "hot")
+            throw std::invalid_argument("Invalid research key selection");
+        s.hot_keys = key_selection == "hot";
         const auto workload=generate_research_workload(s);
-        const auto initial=get("initial","bplus");if(initial!="bplus"&&initial!="pgm")throw std::invalid_argument("Invalid initial family");
-        const auto source=initial=="bplus"?IndexChoice::BPlusTree:IndexChoice::PGM;
+        if (boolean("trace-only", false)) {
+            std::cout << workload.trace.fingerprint << '\n';
+            return 0;
+        }
+        const auto output=get("output","");if(output.empty()||std::filesystem::exists(output))throw std::runtime_error("Specify a fresh output directory");
+        const auto family = [](const std::string& name) {
+            if (name == "bplus") return IndexChoice::BPlusTree;
+            if (name == "pgm") return IndexChoice::PGM;
+            if (name == "official") return IndexChoice::OfficialDynamicPGM;
+            throw std::invalid_argument("Invalid research index family");
+        };
+        const auto source = family(get("initial", "bplus"));
         const auto point=get("reversal","");
         if(!point.empty()) {
+            if (source == IndexChoice::OfficialDynamicPGM) throw std::invalid_argument("Stage reversal uses native families");
             const auto r=run_research_reversal(workload,source,point,boolean("cancel",true));
             write_research_reversal(output,r);write_research_workload_metadata(output,workload);
             std::cout<<"PASS stage-controlled reversal; handshake timing is mechanism-only.\n";return 0;
         }
         PerformanceOptions o;o.run_id=get("run-id","research-pilot");o.source_label=get("source-label","unrecorded-working-tree");
         o.pressure_validation=boolean("pressure-validation",false);
-        o.initial=source;o.target=source==IndexChoice::PGM?IndexChoice::BPlusTree:IndexChoice::PGM;
+        o.backend_comparison = boolean("backend-comparison", false);
+        o.checked_replies = boolean("checked-replies", false);
+        o.followup_transitions = o.backend_comparison;
+        o.initial=source;
+        o.target=family(get("target", source == IndexChoice::BPlusTree ? "pgm" : "bplus"));
         const auto backend=get("backend","online");
-        if(backend=="online")o.backend=PerformanceBackend::Online;else if(backend=="bplus")o.backend=PerformanceBackend::BPlusTree;else if(backend=="pgm")o.backend=PerformanceBackend::PGM;else throw std::invalid_argument("Invalid research backend");
+        if(backend=="online")o.backend=PerformanceBackend::Online;else if(backend=="bplus")o.backend=PerformanceBackend::BPlusTree;else if(backend=="pgm")o.backend=PerformanceBackend::PGM;else if(backend=="official")o.backend=PerformanceBackend::OfficialDynamicPGM;else throw std::invalid_argument("Invalid research backend");
         const auto arrival=get("arrival","scheduled");if(arrival=="scheduled")o.arrival=ArrivalMode::Scheduled;else if(arrival=="unlimited")o.arrival=ArrivalMode::Unlimited;else if(arrival=="direct")o.arrival=ArrivalMode::Direct;else throw std::invalid_argument("Invalid arrival");
         const auto profile=get("profile","convergence");
         o.measurement_profile=profile;

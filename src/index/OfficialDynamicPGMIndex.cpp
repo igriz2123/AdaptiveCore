@@ -60,3 +60,11 @@ std::vector<Index::Entry> OfficialDynamicPGMIndex::range(int lower_key, int uppe
 std::size_t OfficialDynamicPGMIndex::size() const {
     return impl_->live_entries;
 }
+
+std::size_t OfficialDynamicPGMIndex::model_bytes() const {
+    return impl_->data.index_size_in_bytes();
+}
+
+std::size_t OfficialDynamicPGMIndex::structure_bytes() const {
+    return impl_->data.size_in_bytes();
+}

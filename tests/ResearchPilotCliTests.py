@@ -2,6 +2,7 @@ import importlib.util
 import csv
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,44 @@ EXECUTABLE = sys.argv.pop()
 
 
 class ResearchPilotCliTests(unittest.TestCase):
+    def test_checked_backend_comparison(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = [EXECUTABLE, "--initial-size", "128", "--operations", "128", "--rate", "8000",
+                    "--backend-comparison", "true", "--checked-replies", "true", "--profile", "full",
+                    "--key-selection", "hot", "--ranges-bps", "1000", "--reads-bps", "1000"]
+            fingerprint = subprocess.check_output([*args, "--trace-only", "true"], text=True).strip()
+            arms = [("pgm", "pgm", "bplus", "PGM"), ("online", "bplus", "pgm", "PGM")]
+            fixed = root / "official-fixed"
+            result = subprocess.run([*args, "--backend", "official", "--output", str(fixed)],
+                                    capture_output=True, text=True, timeout=10)
+            if result.returncode == 0:
+                proof = pilots.one_csv(fixed / "backend_comparison.csv")
+                self.assertEqual(proof["FinalActiveFamily"], "OfficialDynamicPGM")
+                self.assertEqual(proof["ReplyMismatches"], "0")
+                self.assertGreater(int(proof["FinalBackendIndexStructureBytes"]), 0)
+                arms += [("online", "bplus", "official", "OfficialDynamicPGM"),
+                         ("online", "official", "bplus", "BPlusTree")]
+            else:
+                self.assertIn("OfficialDynamicPGM backend unavailable", result.stderr)
+                self.assertFalse(fixed.exists())
+            for number, (arm, initial, target, final) in enumerate(arms):
+                path = root / str(number)
+                subprocess.run([*args, "--backend", arm, "--initial", initial, "--target", target,
+                                "--output", str(path)], check=True, capture_output=True, text=True, timeout=10)
+                proof = pilots.one_csv(path / "backend_comparison.csv")
+                self.assertEqual(proof["CheckedReplies"], "true")
+                self.assertEqual(proof["ReplyMismatches"], "0")
+                self.assertEqual(proof["FinalActiveFamily"], final)
+                self.assertEqual(pilots.one_csv(path / "performance_run.csv")["TraceFingerprint"], fingerprint)
+                with (path / "performance_operations.csv").open(newline="") as stream:
+                    kinds = {row["OperationKind"] for row in csv.DictReader(stream)}
+                self.assertTrue({"point", "range", "overwrite", "delete"} <= kinds)
+                if arm == "online" and target == "official":
+                    migration = pilots.one_csv(path / "performance_migrations.csv")
+                    self.assertEqual(migration["CandidatePgmRebuildCount"], "")
+                    self.assertEqual(migration["ModelPrepareNs"], "")
+
     def test_pressure_checks_authority_and_terminal_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "pressure"

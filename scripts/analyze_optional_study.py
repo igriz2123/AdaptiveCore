@@ -81,14 +81,15 @@ def read_job(raw, receipt):
                 row[f"{operation}_{kind}_{percentile}_ms"] = value / 1e6
     row.update(scheduled_window_ops_s=receipt["scheduled_window_ops_s"], drain_ops_s=receipt["drain_ops_s"])
     run, = rows(path / "performance_run.csv")
+    proof_path = path / "backend_comparison.csv"
+    proof = rows(proof_path)[0] if proof_path.is_file() else {}
     row.update(process_cpu_ms=optional_number(run, "ProcessCpuTotalMs"),
                foreground_cpu_ms=optional_number(run, "ForegroundCpuTotalMs"),
                process_peak_mib=optional_number(run, "PeakWorkingSetBytes", 2**20),
                process_end_private_mib=optional_number(run, "PrivateCommitEndBytes", 2**20),
-               backend_initial_model_mib=optional_number(run, "InitialBackendModelBytes", 2**20),
-               backend_final_model_mib=optional_number(run, "FinalBackendModelBytes", 2**20),
-               backend_final_index_structure_mib=optional_number(run, "FinalBackendIndexStructureBytes", 2**20),
-               backend_final_logical_mib=optional_number(run, "FinalBackendLogicalBytes", 2**20),
+               backend_initial_model_mib=optional_number(proof, "InitialBackendModelBytes", 2**20),
+               backend_final_model_mib=optional_number(proof, "FinalBackendModelBytes", 2**20),
+               backend_final_index_structure_mib=optional_number(proof, "FinalBackendIndexStructureBytes", 2**20),
                fixed_pgm_foreground_rebuilds=optional_number(run, "FixedPgmForegroundRebuilds"))
     migration = rows(path / "performance_migrations.csv")
     transitions = rows(path / "followup_transitions.csv")
@@ -110,8 +111,13 @@ def read_job(raw, receipt):
             lower = int(event["ReadyObservedNs"])
             row["convergence"] = ("DURING_OFFER" if cutoff and cutoff < deadline else
                                   "AFTER_OFFER" if lower >= deadline else "BOUNDARY_UNRESOLVED")
+            last_write = int(run["LastSuccessfulMutationReturnNs"])
+            row["write_convergence"] = ("NO_WRITES" if not last_write else
+                                        "DURING_WRITES" if cutoff and cutoff < last_write else
+                                        "AFTER_WRITES" if lower >= last_write else "BOUNDARY_UNRESOLVED")
         elif event["State"] == "Cancelled":
             row["convergence"] = "CANCELLED"
+            row["write_convergence"] = "CANCELLED"
         row.update(first_reason=event["Reason"], max_lag=optional_number(event, "MaximumObservedSequenceLag"),
                    max_pending=optional_number(event, "MaximumPendingEntries"),
                    applied=optional_number(event, "ReplayedMutations"),
@@ -188,7 +194,7 @@ def analyze(raw, output):
             lo, hi = interval_binomial(k, len(group))
             outcomes.append({"cell": cell, "arm": arm, "outcome": outcome, "k": k, "n": len(group),
                              "fraction": k/len(group), "ci95_low": lo, "ci95_high": hi})
-        for field in ("outcome", "convergence", "reversal_state", "restart_publications"):
+        for field in ("outcome", "convergence", "write_convergence", "reversal_state", "restart_publications"):
             for value, count in Counter(job.get(field) for job in group).items():
                 outcomes.append({"cell": cell, "arm": arm, "outcome": f"{field}={value}", "k": count, "n": len(group)})
     save_csv(output / "arm_statistics.csv", summary)
@@ -222,8 +228,10 @@ def analyze(raw, output):
         points = [{**row, "label": f"{row['cell']} · {row['first']} − {row['second']}"}
                   for row in estimates if row["metric"] == metric and row["population"] == "eligible"
                   and "ci95_low" in row]
-        if points:
-            chart(output / f"{metric}.svg", label, "Paired mean difference (95% pointwise bootstrap interval)", points)
+        for start in range(0, len(points), 12):
+            suffix = "" if not start else f"_{start // 12 + 1}"
+            chart(output / f"{metric}{suffix}.svg", label,
+                  "Paired mean difference (95% pointwise bootstrap interval)", points[start:start + 12])
     dump(output / "provenance.json", {"manifest_sha256": digest(raw / "manifest.json"),
          "raw_inventory_sha256": digest(raw / "SHA256SUMS.txt"), "analysis_sha256": digest(Path(__file__)),
          "timed_jobs": len(jobs), "outcome_valid_jobs": sum("error" not in r for r in receipts)})

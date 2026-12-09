@@ -2,6 +2,10 @@
 #include "ArrivalScheduler.h"
 #include "../index/BPlusTree.h"
 #include "../index/PGMIndex.h"
+#include "../migration/MigrationBackend.h"
+#ifdef ADAPTIVECORE_ENABLE_OFFICIAL_PGM
+#include "../index/OfficialDynamicPGMIndex.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
@@ -30,7 +34,8 @@ struct Lane {
 }
 const char* performance_backend_name(PerformanceBackend b) {
     switch (b) { case PerformanceBackend::BPlusTree: return "FixedBPlusTree"; case PerformanceBackend::PGM: return "FixedPGM";
-        case PerformanceBackend::Historical: return "HistoricalAdaptiveIndex"; case PerformanceBackend::Online: return "OnlineAdaptiveIndex"; }
+        case PerformanceBackend::Historical: return "HistoricalAdaptiveIndex"; case PerformanceBackend::Online: return "OnlineAdaptiveIndex";
+        case PerformanceBackend::OfficialDynamicPGM: return "FixedOfficialDynamicPGM"; }
     return "Unknown";
 }
 const char* arrival_mode_name(ArrivalMode a) { return a == ArrivalMode::Scheduled ? "ScheduledOpenLoop" : a == ArrivalMode::Direct ? "DirectCalibration" : "UnlimitedClosedLoop"; }
@@ -51,7 +56,19 @@ bool performance_latency_sample_selected(std::size_t id, std::uint32_t seed, std
 }
 
 PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceOptions& options) {
-    if ((options.backend != PerformanceBackend::BPlusTree && options.backend != PerformanceBackend::PGM && options.backend != PerformanceBackend::Historical && options.backend != PerformanceBackend::Online) ||
+    const bool official = options.backend == PerformanceBackend::OfficialDynamicPGM ||
+        options.initial == IndexChoice::OfficialDynamicPGM ||
+        (options.backend == PerformanceBackend::Online && options.control == PerformanceControl::Manual &&
+         options.target == IndexChoice::OfficialDynamicPGM);
+    if (official) {
+        (void)migration_backend_for(IndexChoice::OfficialDynamicPGM);
+        if (options.control != PerformanceControl::Manual || options.backend == PerformanceBackend::Historical)
+            throw std::invalid_argument("Official Dynamic PGM requires explicit benchmark configuration");
+    }
+    if (options.checked_replies && (!options.backend_comparison || options.clients != 1 ||
+        trace.expected.size() != trace.operations.size()))
+        throw std::invalid_argument("Checked backend comparison requires one client and prepared replies");
+    if ((options.backend != PerformanceBackend::BPlusTree && options.backend != PerformanceBackend::PGM && options.backend != PerformanceBackend::Historical && options.backend != PerformanceBackend::Online && options.backend != PerformanceBackend::OfficialDynamicPGM) ||
         (options.arrival != ArrivalMode::Direct && options.arrival != ArrivalMode::Unlimited && options.arrival != ArrivalMode::Scheduled) ||
         (options.control != PerformanceControl::Manual && options.control != PerformanceControl::Controller && options.control != PerformanceControl::ControllerNoCancellation) ||
         (options.backend != PerformanceBackend::Online && options.control != PerformanceControl::Manual))
@@ -64,7 +81,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         (options.clients != 1 && options.clients != 4) || (options.arrival == ArrivalMode::Direct && options.clients != 1) ||
         (options.arrival == ArrivalMode::Scheduled && !options.latency_sampling) ||
         (options.telemetry && !options.latency_sampling) || options.telemetry_window.count() <= 0 || options.settle_timeout.count() <= 0 ||
-        (options.initial != IndexChoice::BPlusTree && options.initial != IndexChoice::PGM) ||
+        (options.initial != IndexChoice::BPlusTree && options.initial != IndexChoice::PGM && options.initial != IndexChoice::OfficialDynamicPGM) ||
         (options.backend == PerformanceBackend::Online && options.control == PerformanceControl::Manual &&
          (options.target == options.initial || options.manual_start_id == 0 || options.manual_start_id > trace.operations.size())))
         throw std::invalid_argument("Invalid performance configuration");
@@ -160,6 +177,8 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         }
     } else {
         if (options.backend == PerformanceBackend::PGM) native = std::make_unique<PGMIndex>(options.migration.pgm_error_bound);
+        else if (options.backend == PerformanceBackend::OfficialDynamicPGM)
+            native = migration_backend_for(IndexChoice::OfficialDynamicPGM).create_empty({});
         else if (options.backend == PerformanceBackend::Historical) native = std::make_unique<AdaptiveIndex>(options.controller.window_size,
             options.controller.cooldown_windows, options.migration.bplus_tree_order, options.migration.pgm_error_bound);
         else native = std::make_unique<BPlusTree>(options.migration.bplus_tree_order);
@@ -178,8 +197,17 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     }
     result.initialization_ns = since(init_started);
     result.actual_initial_family = options.backend == PerformanceBackend::PGM ? IndexChoice::PGM :
-        options.backend == PerformanceBackend::BPlusTree ? IndexChoice::BPlusTree : options.initial;
+        options.backend == PerformanceBackend::BPlusTree ? IndexChoice::BPlusTree :
+        options.backend == PerformanceBackend::OfficialDynamicPGM ? IndexChoice::OfficialDynamicPGM : options.initial;
     const auto pgm_initial = options.backend == PerformanceBackend::PGM ? static_cast<PGMIndex*>(native.get())->model_rebuild_count_for_testing() : 0;
+    if (options.backend_comparison && native) {
+        if (options.backend == PerformanceBackend::PGM)
+            result.initial_model_bytes = static_cast<const PGMIndex&>(*native).model_memory_bytes();
+#ifdef ADAPTIVECORE_ENABLE_OFFICIAL_PGM
+        if (options.backend == PerformanceBackend::OfficialDynamicPGM)
+            result.initial_model_bytes = static_cast<const OfficialDynamicPGMIndex&>(*native).model_bytes();
+#endif
+    }
     std::vector<std::unique_ptr<Lane>> lanes;
     for (std::size_t client = 0; client < options.clients; ++client)
         lanes.push_back(std::make_unique<Lane>((result.operations + options.clients - 1) / options.clients));
@@ -195,6 +223,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
             if (options.arrival != ArrivalMode::Scheduled) record.scheduled_ns = record.dispatch_ns = record.start_ns;
         }
         const auto& request = trace.operations[position].request;
+        record.operation = request.operation;
         if (online && options.control == PerformanceControl::Manual && record.id == options.manual_start_id) {
             archive();
             if (!online->start_migration(options.target)) throw std::runtime_error("Manual target rejected");
@@ -202,9 +231,20 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         const auto invoke = [&](Index& index) {
             switch (request.operation) {
             case OperationType::Insert: index.insert(request.key, request.value); break;
-            case OperationType::Delete: record.delete_succeeded = index.erase(request.key); break;
-            case OperationType::PointLookup: index.find(request.key); break;
-            case OperationType::RangeQuery: index.range(request.key, request.upper_key); break;
+            case OperationType::Delete:
+                record.delete_succeeded = index.erase(request.key);
+                if (options.checked_replies) result.reply_mismatches += record.delete_succeeded != trace.expected[position].deleted;
+                break;
+            case OperationType::PointLookup: {
+                const auto reply = index.find(request.key);
+                if (options.checked_replies) result.reply_mismatches += reply != trace.expected[position].point_value;
+                break;
+            }
+            case OperationType::RangeQuery: {
+                const auto reply = index.range(request.key, request.upper_key);
+                if (options.checked_replies) result.reply_mismatches += reply != trace.expected[position].range_entries;
+                break;
+            }
             default: throw std::invalid_argument("Unknown operation");
             }
             if (write(request.operation)) {
@@ -345,13 +385,24 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         if (online) {
             result.final_active_mutation_sequence = online->mutation_sequence();
             result.expected_active_mutation_sequence = trace.initial_entries.size() + result.new_key_inserts + result.overwrites + result.successful_deletes;
-            if (options.pressure_validation) result.final_active_family = online->current_choice();
+            if (options.pressure_validation || options.backend_comparison) result.final_active_family = online->current_choice();
         }
         std::map<int, std::string> actual(final.begin(), final.end());
         for (const auto& entry : reference) { const auto it = actual.find(entry.first); if (it == actual.end() || it->second != entry.second) ++result.final_mismatches; }
         for (const auto& entry : actual) if (!reference.count(entry.first)) ++result.final_mismatches;
         result.exact_once = std::all_of(result.samples.begin(), result.samples.end(), [](const auto& r) { return r.executions == 1; });
         if (options.backend == PerformanceBackend::PGM) result.fixed_pgm_foreground_rebuilds = static_cast<PGMIndex*>(native.get())->model_rebuild_count_for_testing() - pgm_initial;
+        if (options.backend_comparison && native) {
+            if (options.backend == PerformanceBackend::PGM)
+                result.final_model_bytes = static_cast<const PGMIndex&>(*native).model_memory_bytes();
+#ifdef ADAPTIVECORE_ENABLE_OFFICIAL_PGM
+            if (options.backend == PerformanceBackend::OfficialDynamicPGM) {
+                const auto& adapter = static_cast<const OfficialDynamicPGMIndex&>(*native);
+                result.final_model_bytes = adapter.model_bytes();
+                result.final_structure_bytes = adapter.structure_bytes();
+            }
+#endif
+        }
         if (controller) result.decisions = controller->decision_events();
         if (options.followup_transitions && options.backend == PerformanceBackend::Historical) {
             for (auto event : static_cast<AdaptiveIndex&>(*native).switch_events()) {
@@ -436,9 +487,9 @@ std::vector<PerformanceWindow> build_performance_windows(const PerformanceResult
     return windows;
 }
 bool performance_result_valid(const PerformanceResult& r) {
-    if (!r.exact_final_state || !r.exact_once || r.journal_result_mismatches || r.final_mismatches || !r.teardown_complete) return false;
+    if (!r.exact_final_state || !r.exact_once || r.journal_result_mismatches || r.final_mismatches || r.reply_mismatches || !r.teardown_complete) return false;
     if (r.options.backend == PerformanceBackend::Online && (!r.final_active_mutation_sequence || !r.expected_active_mutation_sequence || r.final_active_mutation_sequence != r.expected_active_mutation_sequence)) return false;
-    if (r.options.pressure_validation && r.options.backend == PerformanceBackend::Online) {
+    if ((r.options.pressure_validation || r.options.backend_comparison) && r.options.backend == PerformanceBackend::Online) {
         if (r.migrations.size() != 1 || !r.final_active_family) return false;
         const auto& s = r.migrations.front().status;
         if (s.pending_mutations || s.in_flight_replay_entries || s.log_current_entries ||

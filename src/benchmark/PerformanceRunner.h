@@ -5,7 +5,7 @@
 #include "../adaptive/AdaptiveIndex.h"
 #include "../adaptive/OnlineMigrationController.h"
 
-enum class PerformanceBackend { BPlusTree, PGM, Historical, Online };
+enum class PerformanceBackend { BPlusTree, PGM, Historical, Online, OfficialDynamicPGM };
 enum class ArrivalMode { Direct, Unlimited, Scheduled };
 enum class PerformanceControl { Manual, Controller, ControllerNoCancellation };
 const char* performance_backend_name(PerformanceBackend);
@@ -26,6 +26,7 @@ struct PerformanceOptions {
     bool operation_csv = true;
     bool followup_transitions = false;
     bool pressure_validation = false;
+    bool checked_replies = false, backend_comparison = false;
     // Default preserves full timing. Reduced profile omits unsampled start clocks;
     // exact completion/mutation/replay windows remain, admission windows unavailable.
     std::size_t latency_sample_stride = 1;
@@ -37,6 +38,7 @@ struct PerformanceOptions {
 };
 
 struct PerformanceOperation {
+    OperationType operation = OperationType::PointLookup;
     std::size_t id = 0, client = 0;
     std::int64_t scheduled_ns = 0, dispatch_ns = 0, start_ns = 0, completion_ns = 0, mutation_ns = 0;
     unsigned char executions = 0;
@@ -104,6 +106,8 @@ struct PerformanceResult {
     RunResources resources;
     RunResources foreground_resources; // Same OS abstraction, separately bracketed foreground CPU.
     std::optional<std::size_t> fixed_pgm_foreground_rebuilds;
+    std::size_t reply_mismatches = 0;
+    std::optional<std::size_t> initial_model_bytes, final_model_bytes, final_structure_bytes;
     IndexChoice actual_initial_family = IndexChoice::BPlusTree;
     std::optional<std::uint64_t> final_active_mutation_sequence, expected_active_mutation_sequence;
     std::optional<IndexChoice> final_active_family;
