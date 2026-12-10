@@ -151,6 +151,24 @@ void write_performance_results(const std::string& path, const PerformanceResult&
         }
         emit(files[5], r, std::move(fields));
     }
+    if (r.options.controller.cost) {
+        std::ofstream costs(directory / "decision_costs.csv");
+        costs << "Window,Observation,Active,Candidate,Point,Range,Insert,Delete,Entries,Horizon,"
+                 "ActiveLowerNsPerOp,TargetUpperNsPerOp,SavingsNs,ConstructionNs,PreparationNs,ReplayNs,"
+                 "MigrationNs,NetNs,ProjectedMutations,TemporaryBytes,BudgetBytes,Eligible,Selected,"
+                 "Action,Reason,ScoreReason,ObservedState,ObservedMigrationNs\n";
+        for (const auto& d : r.decisions) for (const auto& s : d.scores)
+            row(costs, {cell(d.window_number), cell(d.operation_number), to_string(d.active_family), to_string(s.target),
+                        cell(d.workload.point_lookups), cell(d.workload.range_queries), cell(d.workload.inserts),
+                        cell(d.workload.deletes), cell(d.observed_entries), cell(d.estimated_horizon),
+                        cell(s.active_ns), cell(s.target_ns), cell(s.guaranteed_savings_ns), cell(s.construction_ns),
+                        cell(s.preparation_ns), cell(s.replay_ns), cell(s.migration_ns), cell(s.net_ns),
+                        cell(s.projected_mutations), cell(s.temporary_bytes), cell(d.resource_budget_bytes),
+                        cell(s.eligible), cell(d.selected == s.target), cell(static_cast<int>(d.action)),
+                        d.reason, s.reason, migration_state_name(d.migration_state), cell(d.observed_migration_ns)});
+        costs.flush();
+        if (!costs) throw std::runtime_error("Cannot write cost decisions");
+    }
     files[6] << meta_header << ",ApplyObservedNs,ObservedMigrationOrdinal,MutationSequence\n";
     for (const auto& event : r.replay_events) emit(files[6],r,{cell(event.time_ns),cell(event.generation),cell(event.sequence)});
     files[7] << meta_header << ",StatusNominalEndNs,StatusReadStartNs,StatusReadEndNs,ObservedMigrationOrdinal,MigrationStage,SourceSequence,CandidateSequence,SequenceLag,PendingEntries,DetachedUnappliedEntries,CutoverCommitted,RetiredGenerationPresent,ActiveMutationSequence\n";

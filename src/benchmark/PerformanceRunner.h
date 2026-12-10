@@ -7,7 +7,7 @@
 
 enum class PerformanceBackend { BPlusTree, PGM, Historical, Online, OfficialDynamicPGM };
 enum class ArrivalMode { Direct, Unlimited, Scheduled };
-enum class PerformanceControl { Manual, Controller, ControllerNoCancellation };
+enum class PerformanceControl { Manual, Controller, ControllerNoCancellation, CostAware };
 const char* performance_backend_name(PerformanceBackend);
 const char* arrival_mode_name(ArrivalMode);
 const char* performance_control_name(PerformanceControl);

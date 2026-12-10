@@ -77,8 +77,22 @@ ResearchWorkload generate_research_workload(const ResearchWorkloadSpec& s) {
         const auto begin=kinds.size();for(unsigned k=0;k<6;++k) {kinds.insert(kinds.end(),counts[k],k);w.operation_counts[k]+=counts[k];}
         for(std::size_t i=length;i>1;--i)std::swap(kinds[begin+i-1],kinds[begin+rng()%i]);
     };
-    if(s.prefix_operations)append_segment(s.prefix_operations,s.prefix_bps);
-    append_segment(s.total_operations-s.prefix_operations,weights);
+    std::vector<std::size_t> ends;
+    if (!s.phases.empty()) {
+        if (s.prefix_operations || s.clients != 1) throw std::invalid_argument("Invalid explicit phase configuration");
+        for (const auto& [length, mix] : s.phases) {
+            if (!length || length > s.total_operations - kinds.size() ||
+                std::accumulate(mix.begin(), mix.end(), 0ULL) != 10000 ||
+                mix[2] || mix[4] || mix[5])
+                throw std::invalid_argument("Explicit phases require bounded read/overwrite workloads");
+            append_segment(length, mix);
+            ends.push_back(kinds.size());
+        }
+        if (kinds.size() != s.total_operations) throw std::invalid_argument("Phase lengths do not cover trace");
+    } else {
+        if(s.prefix_operations)append_segment(s.prefix_operations,s.prefix_bps);
+        append_segment(s.total_operations-s.prefix_operations,weights);
+    }
     std::size_t population=s.initial_population;
     std::vector<TraceOperation> requests;requests.reserve(s.total_operations);
     for(std::size_t i=0;i<s.total_operations;++i) {
@@ -124,7 +138,9 @@ ResearchWorkload generate_research_workload(const ResearchWorkloadSpec& s) {
         }
         case 5: request.operation=OperationType::Delete;request.key=-static_cast<int>(i+1);break;
         }
-        requests.push_back({i+1,s.prefix_operations&&i>=s.prefix_operations?2U:1U,std::move(request)});
+        auto phase = s.prefix_operations && i >= s.prefix_operations ? 2U : 1U;
+        if (!ends.empty()) phase = static_cast<unsigned>(std::upper_bound(ends.begin(), ends.end(), i) - ends.begin()) + 1;
+        requests.push_back({i+1,phase,std::move(request)});
     }
     w.trace=prepare_workload_trace(std::move(initial),std::move(requests),s.seed);
     w.trace.generator=s.dataset_keys.empty() ? (s.hot_keys ? "ResearchHotOwnedKeysV1" : "ResearchUniformOwnedKeysV1")
@@ -141,7 +157,12 @@ void write_research_workload_metadata(const std::string& directory,const Researc
     f<<"ResearchSchemaVersion,Generator,Seed,TraceFingerprint,InitialPopulation,TotalOperations,Clients,OfferedOpsPerSecond,PointReadBps,RangeBps,SuccessfulMutationBps,NewInsertBps,OverwriteBps,SuccessfulDeleteBps,FailedDeleteBps,NewInsertFractionAmongSuccessfulMutations,OverwriteFractionAmongSuccessfulMutations,DeleteFractionAmongSuccessfulMutations,ValueBytes,KeyDistribution,RequestedPointHitBps,RangeSelectivityBps,RangeSelectivityDefinition,ReuseDeletedKeys,PointReads,RangeQueries,NewKeyInserts,Overwrites,SuccessfulDeletes,FailedDeletes,Reinserts,PointHitsSequential,PointMissesSequential,PeakLogicalPopulation,FinalLogicalPopulation\n";
     const std::array<unsigned,6> suffix{s.point_read_bps,s.range_bps,s.new_insert_bps,s.overwrite_bps,s.delete_bps,s.failed_delete_bps};
     std::array<double,6> overall{};
-    for(std::size_t k=0;k<6;++k)overall[k]=(s.prefix_operations*static_cast<double>(s.prefix_bps[k])+(s.total_operations-s.prefix_operations)*static_cast<double>(suffix[k]))/s.total_operations;
+    for(std::size_t k=0;k<6;++k) {
+        if (s.phases.empty()) overall[k]=(s.prefix_operations*static_cast<double>(s.prefix_bps[k])+
+            (s.total_operations-s.prefix_operations)*static_cast<double>(suffix[k]))/s.total_operations;
+        else for (const auto& [length, mix] : s.phases)
+            overall[k] += static_cast<double>(length) * mix[k] / s.total_operations;
+    }
     const auto mutations=overall[2]+overall[3]+overall[4];
     f<<1<<','<<w.trace.generator<<','<<s.seed<<','<<w.trace.fingerprint<<','<<s.initial_population<<','<<s.total_operations<<','<<s.clients<<','<<s.offered_ops_per_second<<','<<overall[0]<<','<<overall[1]<<','<<mutations<<','<<overall[2]<<','<<overall[3]<<','<<overall[4]<<','<<overall[5]<<',';
     if(mutations) {f<<overall[2]/mutations;}
@@ -161,7 +182,15 @@ void write_research_workload_metadata(const std::string& directory,const Researc
     std::ofstream phases(phase_path);if(!phases)throw std::runtime_error("Cannot write phase metadata");
     phases<<"Phase,FirstOperationId,LastOperationId,PointReadBps,RangeBps,NewInsertBps,OverwriteBps,SuccessfulDeleteBps,FailedDeleteBps\n";
     const auto phase_row=[&](std::size_t phase,std::size_t begin,std::size_t end,const auto& mix){phases<<phase<<','<<begin<<','<<end;for(auto n:mix)phases<<','<<n;phases<<'\n';};
-    if(s.prefix_operations)phase_row(1,1,s.prefix_operations,s.prefix_bps);
-    phase_row(s.prefix_operations?2:1,s.prefix_operations+1,s.total_operations,suffix);
+    if (s.phases.empty()) {
+        if(s.prefix_operations)phase_row(1,1,s.prefix_operations,s.prefix_bps);
+        phase_row(s.prefix_operations?2:1,s.prefix_operations+1,s.total_operations,suffix);
+    } else {
+        std::size_t start = 1, phase = 1;
+        for (const auto& [length, mix] : s.phases) {
+            phase_row(phase++, start, start + length - 1, mix);
+            start += length;
+        }
+    }
     phases.flush();if(!phases)throw std::runtime_error("Phase metadata write failed");
 }

@@ -64,7 +64,11 @@ const char* performance_backend_name(PerformanceBackend b) {
     return "Unknown";
 }
 const char* arrival_mode_name(ArrivalMode a) { return a == ArrivalMode::Scheduled ? "ScheduledOpenLoop" : a == ArrivalMode::Direct ? "DirectCalibration" : "UnlimitedClosedLoop"; }
-const char* performance_control_name(PerformanceControl c) { return c == PerformanceControl::Manual ? "ManualTarget" : c == PerformanceControl::Controller ? "ControllerCancellationEnabled" : "ControllerReversalCancellationDisabled"; }
+const char* performance_control_name(PerformanceControl c) {
+    if (c == PerformanceControl::CostAware) return "CostAware";
+    return c == PerformanceControl::Manual ? "ManualTarget" : c == PerformanceControl::Controller
+        ? "ControllerCancellationEnabled" : "ControllerReversalCancellationDisabled";
+}
 std::int64_t scheduled_arrival_ns(std::size_t position, double rate) {
     if (!std::isfinite(rate) || rate <= 0) throw std::invalid_argument("Offered rate must be finite and positive");
     const long double value = static_cast<long double>(position) * 1e9L / rate;
@@ -99,7 +103,9 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         throw std::invalid_argument("Scalability mode requires scheduled explicit arms; fixed educational PGM uses one client");
     if ((options.backend != PerformanceBackend::BPlusTree && options.backend != PerformanceBackend::PGM && options.backend != PerformanceBackend::Historical && options.backend != PerformanceBackend::Online && options.backend != PerformanceBackend::OfficialDynamicPGM) ||
         (options.arrival != ArrivalMode::Direct && options.arrival != ArrivalMode::Unlimited && options.arrival != ArrivalMode::Scheduled) ||
-        (options.control != PerformanceControl::Manual && options.control != PerformanceControl::Controller && options.control != PerformanceControl::ControllerNoCancellation) ||
+        (options.control != PerformanceControl::Manual && options.control != PerformanceControl::Controller &&
+         options.control != PerformanceControl::ControllerNoCancellation && options.control != PerformanceControl::CostAware) ||
+        ((options.control == PerformanceControl::CostAware) != options.controller.cost.has_value()) ||
         (options.backend != PerformanceBackend::Online && options.control != PerformanceControl::Manual))
         throw std::invalid_argument("Invalid backend/arrival/control mode combination");
     if (options.pressure_validation && (options.control != PerformanceControl::Manual ||
@@ -556,12 +562,18 @@ bool performance_result_valid(const PerformanceResult& r) {
     if (!r.exact_final_state || !r.exact_once || r.journal_result_mismatches || r.final_mismatches || r.reply_mismatches || !r.teardown_complete) return false;
     if (r.options.backend == PerformanceBackend::Online && (!r.final_active_mutation_sequence || !r.expected_active_mutation_sequence || r.final_active_mutation_sequence != r.expected_active_mutation_sequence)) return false;
     if ((r.options.pressure_validation || r.options.backend_comparison) && r.options.backend == PerformanceBackend::Online) {
-        if (r.migrations.size() != 1 || !r.final_active_family) return false;
-        const auto& s = r.migrations.front().status;
-        if (s.pending_mutations || s.in_flight_replay_entries || s.log_current_entries ||
-            s.preserved_value_entries || s.retired_generation_present) return false;
-        if (s.state == MigrationState::Completed && (!s.old_index_reclaimed || *r.final_active_family != s.target)) return false;
-        if (s.state == MigrationState::Cancelled && (s.cutover_committed || *r.final_active_family != s.source)) return false;
+        if (r.options.control == PerformanceControl::Manual && r.migrations.size() != 1) return false;
+        auto expected = r.options.initial;
+        for (const auto& migration : r.migrations) {
+            const auto& s = migration.status;
+            if (s.source != expected || s.pending_mutations || s.in_flight_replay_entries || s.log_current_entries ||
+                s.preserved_value_entries || s.retired_generation_present) return false;
+            if (s.state == MigrationState::Completed) {
+                if (!s.old_index_reclaimed) return false;
+                expected = s.target;
+            } else if (s.cutover_committed) return false;
+        }
+        if (r.final_active_family != expected) return false;
     }
     for (const auto& m : r.migrations) {
         const auto& s = m.status;

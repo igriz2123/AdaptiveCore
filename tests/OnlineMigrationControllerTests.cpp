@@ -54,6 +54,81 @@ void complete(OnlineAdaptiveIndex& index, IndexChoice expected) {
     CHECK(index.current_choice() == expected);
 }
 
+MigrationCostOptions synthetic_costs() {
+    MigrationCostOptions cost;
+    cost.minimum_window_operations = 4;
+    cost.horizon_operations = 100;
+    cost.minimum_net_ns = 500;
+    cost.request_rate = 100;
+    for (unsigned heavy : {0U, 1U, 2U}) {
+        cost.service.push_back({IndexChoice::BPlusTree, heavy, {1000, 200, 100, 100}, {}, {64,64,64,64}, 8});
+        cost.service.push_back({IndexChoice::PGM, heavy, {100, 2000, 1600, 1600}, {}, {64,64,64,64}, 8});
+    }
+    cost.transitions = {{IndexChoice::BPlusTree, IndexChoice::PGM, 10, 20, 10, 40, 100, 8},
+                        {IndexChoice::PGM, IndexChoice::BPlusTree, 10, 0, 10, 40, 100, 8}};
+    return cost;
+}
+
+void test_cost_model() {
+    WorkloadAnalyzer analyzer(4);
+    for (int i=0; i<4; ++i) analyzer.record(OperationType::PointLookup);
+    auto source = IndexChoice::BPlusTree, target = IndexChoice::PGM;
+    auto o = synthetic_costs();
+    const auto w = analyzer.snapshot();
+    const auto score = score_migration(o, source, target, w, 8, false);
+    CHECK(score.eligible && score.guaranteed_savings_ns == 90000 && score.migration_ns == 280);
+    CHECK(score.net_ns == 89720 && score.temporary_bytes == 800);
+    CHECK(score_migration(o, source, target, w, 8, true).migration_ns == 560);
+    CHECK(!score_migration(o, source, target, w, 999, false).eligible);
+    o.minimum_net_ns = 89720;
+    CHECK(!score_migration(o, source, target, w, 8, false).eligible);
+    o.minimum_net_ns = 500;
+    o.temporary_budget_bytes = 799;
+    CHECK(score_migration(o, source, target, w, 8, false).reason == "resource forecast exceeds budget");
+    o = synthetic_costs();
+    o.service.back().samples[0] = 0;
+    CHECK(!score_migration(o, source, target, w, 8, false).target_ns.has_value());
+    o = synthetic_costs();
+    o.transitions[0].overhead_ns = -1;
+    CHECK(!score_migration(o, source, target, w, 8, false).eligible);
+}
+
+void test_cost_lifecycle() {
+    Pause pause;
+    OnlineMigrationOptions migration;
+    bool pause_first = true;
+    migration.on_stage = [&](MigrationState stage) {
+        if (stage == MigrationState::Snapshotting && pause_first) { pause_first = false; pause.stop(); }
+    };
+    OnlineAdaptiveIndex index(IndexChoice::BPlusTree, migration);
+    populate(index);
+    auto o = immediate();
+    o.persistence_windows = 2;
+    o.cooldown_windows = 3;
+    o.cost = synthetic_costs();
+    OnlineMigrationController controller(index, o);
+    observe_window(controller, OperationType::PointLookup);
+    CHECK(controller.decision_events().back().action == OnlineMigrationAction::NoAction);
+    observe_window(controller, OperationType::PointLookup);
+    CHECK(controller.decision_events().back().action == OnlineMigrationAction::StartMigration);
+    pause.wait();
+    index.insert(0, "updated");
+    observe_window(controller, OperationType::Insert);
+    const auto cancellation = controller.decision_events().back().action;
+    pause.resume();
+    CHECK(index.wait_for_migration(5s));
+    CHECK(cancellation == OnlineMigrationAction::RequestCancellation);
+    CHECK(index.current_choice() == IndexChoice::BPlusTree && index.find(0) == "updated");
+    CHECK(index.migration_status().state == MigrationState::Cancelled &&
+          index.migration_status().log_current_entries == 0);
+    observe_window(controller, OperationType::PointLookup);
+    observe_window(controller, OperationType::PointLookup);
+    CHECK(controller.decision_events().back().action == OnlineMigrationAction::SuppressedByCooldown);
+    observe_window(controller, OperationType::PointLookup);
+    complete(index, IndexChoice::PGM);
+    CHECK(index.mutation_sequence() == 9 && index.range(0,7).size() == 8);
+}
+
 void test_stable_read_workload() {
     OnlineAdaptiveIndex index;
     populate(index);
@@ -380,6 +455,8 @@ void test_concurrent_observations() {
 }
 
 int main() {
+    test_cost_model();
+    test_cost_lifecycle();
     test_stable_read_workload();
     test_write_and_range_workloads();
     test_reversal_and_duplicate_cancellation();

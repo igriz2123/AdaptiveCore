@@ -17,6 +17,7 @@ struct ResearchWorkloadSpec {
     std::vector<int> dataset_keys;
     std::size_t prefix_operations = 0;
     std::array<unsigned,6> prefix_bps{2000,0,1000,6000,1000,0};
+    std::vector<std::pair<std::size_t, std::array<unsigned, 6>>> phases;
 };
 struct ResearchWorkload {
     ResearchWorkloadSpec spec;

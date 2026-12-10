@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WorkloadAnalyzer.h"
+#include "MigrationCostPolicy.h"
 #include "../migration/OnlineAdaptiveIndex.h"
 
 #include <functional>
@@ -25,6 +26,7 @@ struct OnlineControllerOptions {
     // Experimental ablation only: suppress workload-reversal cancellation.
     // Core backlog/deadline/failure safeguards are independent and unchanged.
     bool workload_reversal_cancellation = true;
+    std::optional<MigrationCostOptions> cost;
 };
 
 struct OnlineControllerDecision {
@@ -38,6 +40,11 @@ struct OnlineControllerDecision {
     OnlineFamilyRecommendation recommendation = OnlineFamilyRecommendation::Hold;
     OnlineMigrationAction action = OnlineMigrationAction::NoAction;
     std::string reason;
+    std::vector<MigrationCostScore> scores;
+    std::optional<IndexChoice> selected;
+    std::optional<std::size_t> estimated_horizon, observed_entries;
+    std::optional<double> resource_budget_bytes, observed_migration_ns;
+    std::int64_t observed_ns = 0;
 };
 
 // Optional control-plane companion, not an Index or a migration implementation.
@@ -57,6 +64,7 @@ public:
 
 private:
     void decide(const WorkloadSnapshot& workload);
+    void decide_cost(OnlineControllerDecision&, const OnlineMigrationStatus&);
 
     OnlineAdaptiveIndex& index_;
     OnlineControllerOptions options_;
@@ -68,5 +76,7 @@ private:
     std::size_t persistence_ = 0;
     std::optional<std::size_t> last_action_window_;
     bool cancellation_requested_ = false;
+    std::optional<IndexChoice> cost_previous_;
+    std::size_t cost_persistence_ = 0;
     std::vector<OnlineControllerDecision> events_;
 };

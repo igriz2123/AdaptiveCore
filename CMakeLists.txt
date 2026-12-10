@@ -49,6 +49,7 @@ endif()
 
 add_library(AdaptiveCoreOnlineControl STATIC
     src/adaptive/OnlineMigrationController.cpp
+    src/adaptive/MigrationCostPolicy.cpp
     src/adaptive/WorkloadAnalyzer.cpp
 )
 target_link_libraries(AdaptiveCoreOnlineControl PUBLIC AdaptiveCoreOnline)

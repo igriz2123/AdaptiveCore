@@ -1,6 +1,7 @@
 #include "OnlineMigrationController.h"
 
 #include <stdexcept>
+#include <cmath>
 #include <utility>
 
 namespace {
@@ -82,6 +83,10 @@ void OnlineMigrationController::decide(const WorkloadSnapshot& workload) {
     events_.push_back(std::move(event)); // Reserve history before issuing a command.
     auto& decision = events_.back();
 
+    if (options_.cost) {
+        decide_cost(decision, status);
+        return;
+    }
     if (recommendation == OnlineFamilyRecommendation::Hold) {
         decision.reason = "ambiguous operation mix; hold";
         return;
@@ -141,5 +146,76 @@ void OnlineMigrationController::decide(const WorkloadSnapshot& workload) {
     } else {
         decision.action = OnlineMigrationAction::SuppressedByLifecycle;
         decision.reason = "start rejected after active family/lifecycle changed";
+    }
+}
+
+void OnlineMigrationController::decide_cost(OnlineControllerDecision& event, const OnlineMigrationStatus& status) {
+    const auto& cost = *options_.cost;
+    event.estimated_horizon = cost.horizon_operations;
+    event.resource_budget_bytes = cost.temporary_budget_bytes;
+    event.observed_entries = index_.size();
+    if (terminal(status.state) && status.state != MigrationState::Idle)
+        event.observed_migration_ns = status.total_time.count();
+    const auto active = event.active_family;
+    const bool guarded = status.state == MigrationState::Cancelled && status.reason != "explicit cancellation";
+    const bool adverse = guarded || status.state == MigrationState::Failed;
+    for (const auto candidate : {IndexChoice::BPlusTree, IndexChoice::PGM}) {
+        if (candidate != active) event.scores.push_back(
+            score_migration(cost, active, candidate, event.workload, *event.observed_entries,
+                            adverse && candidate == status.target));
+    }
+    if (!terminal(status.state)) {
+        cost_previous_.reset();
+        cost_persistence_ = 0;
+        event.action = OnlineMigrationAction::SuppressedByLifecycle;
+        event.reason = "continue current migration";
+        if (status.cutover_committed) { event.reason = "published; drain old readers"; return; }
+        if (cancellation_requested_ || !options_.workload_reversal_cancellation) return;
+        const auto stay = forecast_service(cost, active, event.workload, *event.observed_entries, true);
+        const auto finish = forecast_service(cost, status.target, event.workload, *event.observed_entries, false);
+        if (!stay || !finish || !std::isfinite(cost.reversal_margin_ns_per_operation) ||
+            cost.reversal_margin_ns_per_operation < 0 ||
+            *finish - *stay <= cost.reversal_margin_ns_per_operation) return;
+        if (options_.on_before_action) options_.on_before_action(OnlineMigrationAction::RequestCancellation);
+        if (index_.cancel_migration()) {
+            event.action = OnlineMigrationAction::RequestCancellation;
+            event.reason = "conservative reversal favors the authoritative source";
+            cancellation_requested_ = true;
+            last_action_window_ = windows_;
+        } else event.reason = "publication or lifecycle won cancellation race";
+        return;
+    }
+    for (const auto& score : event.scores) {
+        if (!score.eligible) continue;
+        event.selected = score.target;
+        break;
+    }
+    if (!event.selected) {
+        cost_previous_.reset();
+        cost_persistence_ = 0;
+        event.reason = event.scores.empty() ? "no alternative candidate" : event.scores.front().reason;
+        return;
+    }
+    if (cost_previous_ != event.selected) {
+        cost_previous_ = event.selected;
+        cost_persistence_ = 1;
+    } else if (cost_persistence_ < options_.persistence_windows) ++cost_persistence_;
+    if (cost_persistence_ < options_.persistence_windows) {
+        event.reason = "cost preference persistence not met";
+        return;
+    }
+    if (last_action_window_ && windows_ - *last_action_window_ < options_.cooldown_windows) {
+        event.action = OnlineMigrationAction::SuppressedByCooldown;
+        event.reason = "start cooldown not elapsed";
+        return;
+    }
+    if (options_.on_before_action) options_.on_before_action(OnlineMigrationAction::StartMigration);
+    if (index_.start_migration(*event.selected)) {
+        event.action = OnlineMigrationAction::StartMigration;
+        event.reason = "persistent conservative net benefit";
+        last_action_window_ = windows_;
+    } else {
+        event.action = OnlineMigrationAction::SuppressedByLifecycle;
+        event.reason = "start rejected after lifecycle changed";
     }
 }

@@ -1,15 +1,58 @@
 #include "ResearchWorkload.h"
 #include "ResearchReversal.h"
+#include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
+
+namespace {
+MigrationCostOptions load_costs(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) throw std::invalid_argument("Cannot open calibrated cost table");
+    MigrationCostOptions result;
+    const auto family = [](const std::string& label) {
+        if (label == "bplus") return IndexChoice::BPlusTree;
+        if (label == "pgm") return IndexChoice::PGM;
+        if (label == "official") return IndexChoice::OfficialDynamicPGM;
+        throw std::invalid_argument("Unknown family in cost table");
+    };
+    for (std::string line; std::getline(file, line);) {
+        std::istringstream row(line);
+        std::string record, label;
+        if (!(row >> record) || record.front() == '#') continue;
+        if (record == "service") {
+            ServiceEstimate s{};
+            if (!(row >> label >> s.workload_class >> s.entries) || s.workload_class > 2)
+                throw std::invalid_argument("Invalid service row");
+            s.family = family(label);
+            for (std::size_t i = 0; i < s.ns.size(); ++i)
+                if (!(row >> s.ns[i] >> s.uncertainty_ns[i] >> s.samples[i]))
+                    throw std::invalid_argument("Incomplete operation estimate");
+            result.service.push_back(s);
+        } else if (record == "edge") {
+            TransitionEstimate edge{};
+            std::string to;
+            if (!(row >> label >> to >> edge.entries >> edge.construction_ns_per_entry >>
+                    edge.preparation_ns_per_entry >> edge.replay_ns_per_mutation >> edge.overhead_ns >>
+                    edge.temporary_bytes_per_entry)) throw std::invalid_argument("Invalid edge row");
+            edge.source = family(label);
+            edge.target = family(to);
+            result.transitions.push_back(edge);
+        } else throw std::invalid_argument("Unknown calibrated cost row");
+        if (row >> label) throw std::invalid_argument("Unexpected calibrated cost column");
+    }
+    return result;
+}
+}
 
 int main(int argc,char* argv[]) {
     try {
         std::map<std::string,std::string> args;
-        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability"};
+        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability","phases","control","cost-table","horizon-ops","temporary-budget","minimum-net-ns","controller-window","persistent-windows","cooldown-windows"};
         for(int i=1;i<argc;++i) {
             std::string key=argv[i];
             if(key=="--help") {std::cout<<"ResearchPilot: --output FRESH_DIRECTORY --initial-size N --operations N --clients 1|4 --rate R --reads-bps N --ranges-bps N --inserts-bps N --overwrites-bps N --deletes-bps N --failed-deletes-bps N --value-bytes N --seed N --profile latency|convergence|full|bare --sample-stride N --initial bplus|pgm --reversal snapshot|build|early-replay|late-replay|ready --cancel true|false\n";return 0;}
@@ -26,6 +69,16 @@ int main(int argc,char* argv[]) {
         s.prefix_operations=number("prefix-operations",0);
         const std::array<std::string,6> prefix_keys{"prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps"};
         for(std::size_t k=0;k<6;++k)s.prefix_bps[k]=number(prefix_keys[k],s.prefix_bps[k]);
+        std::istringstream phases(get("phases", ""));
+        for (std::string segment; std::getline(phases, segment, ';');) {
+            for (auto& ch : segment) if (ch == ':') ch = ' ';
+            std::istringstream values(segment);
+            std::size_t length;
+            unsigned point, range, update;
+            if (!(values >> length >> point >> range >> update) || (values >> segment))
+                throw std::invalid_argument("Expected phase length:point-bps:range-bps:overwrite-bps");
+            s.phases.push_back({length, {point, range, 0, update, 0, 0}});
+        }
         const auto key_selection = get("key-selection", "uniform");
         if (key_selection != "uniform" && key_selection != "hot")
             throw std::invalid_argument("Invalid research key selection");
@@ -79,6 +132,23 @@ int main(int argc,char* argv[]) {
         o.clients=clients;o.offered_operations_per_second=s.offered_ops_per_second;o.manual_start_id=number("start-id",65);
         o.telemetry_window=std::chrono::milliseconds(number("window-ms",1));o.spin_window=std::chrono::microseconds(number("spin-us",0));o.operation_csv=true;
         o.migration.maximum_pending_mutations=number("maximum-pending",4096);o.migration.migration_timeout=std::chrono::milliseconds(number("deadline-ms",30000));o.settle_timeout=std::chrono::milliseconds(number("settle-ms",5000));
+        const auto control = get("control", "manual");
+        if (control == "legacy" || control == "controller") o.control = PerformanceControl::Controller;
+        else if (control == "cost") {
+            o.control = PerformanceControl::CostAware;
+            o.controller.cost = load_costs(get("cost-table", ""));
+            auto& cost = *o.controller.cost;
+            cost.request_rate = s.offered_ops_per_second;
+            cost.horizon_operations = number("horizon-ops", 4096);
+            cost.temporary_budget_bytes = number("temporary-budget", 32 * 1024 * 1024);
+            cost.minimum_net_ns = number("minimum-net-ns", 100000);
+            cost.max_pending_mutations = o.migration.maximum_pending_mutations;
+            cost.migration_budget_ns = std::min<double>(cost.migration_budget_ns,
+                std::chrono::duration_cast<std::chrono::nanoseconds>(o.migration.migration_timeout).count());
+        } else if (control != "manual") throw std::invalid_argument("Invalid controller mode");
+        o.controller.window_size = number("controller-window", 64);
+        o.controller.persistence_windows = number("persistent-windows", 2);
+        o.controller.cooldown_windows = number("cooldown-windows", 2);
         o.repetition=number("repetition",1);o.execution_order=number("execution-order",1);
         const auto result=run_performance(workload.trace,o);
         write_performance_results(output,result);write_research_workload_metadata(output,workload);

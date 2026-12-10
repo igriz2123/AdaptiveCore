@@ -130,15 +130,16 @@ def timed(path, case):
     if options.get("backend-comparison") == "true":
         proof, = rows(path / "backend_comparison.csv")
         expected_family = case["initial"]
-        if migrations and migrations[0]["State"] == "Completed":
-            expected_family = case["target"]
+        if migrations:
+            expected_family = (migrations[-1]["MigrationTargetFamily"] if migrations[-1]["State"] == "Completed"
+                               else migrations[-1]["SourceFamily"])
         require(proof["CheckedReplies"] == options["checked-replies"] and proof["ReplyMismatches"] == "0"
-                and proof["FinalActiveFamily"] == expected_family and not decisions
+                and proof["FinalActiveFamily"] == expected_family
                 and (scalability or run["SequentialOracleEqualDiagnostic"] == "true"),
                 "Backend comparison oracle or authority differs")
         require(all(op["OperationKind"] in ("point", "range", "insert", "overwrite", "delete", "missing_delete")
                     for op in ops), "Invalid operation classification")
-        if migrations:
+        if migrations and options.get("control", "manual") == "manual":
             require(run["ManualStartOperationId"] == str(options["start-id"])
                     and (scalability or int(migrations[0]["SnapshotSequence"]) ==
                          int(run["InitialEntries"]) + sum(bool(op["LogicalMutationSequence"])
@@ -167,7 +168,7 @@ def timed(path, case):
         "first_terminal": first_transition.get("State"),
         "transitions": len(transitions),
         "first_edge": [first_transition.get(key) for key in ("TransitionSource", "TransitionTarget")],
-        **({"peak_working_set_bytes": int(run["PeakWorkingSetBytes"])} if scalability else {}),
+        "peak_working_set_bytes": int(run["PeakWorkingSetBytes"]) if run["PeakWorkingSetBytes"] else 0,
     }
 
 
@@ -202,6 +203,8 @@ def execute(spec, manifest, build, output):
     require(changed <= frozen.keys() and all(digest(ROOT / name) == digest_value
                                             for name, digest_value in frozen.items()),
             "Tracked benchmark checkout differs from frozen source")
+    require(all(digest(ROOT / name) == digest_value for name, digest_value in spec.get("input_files", {}).items()),
+            "Frozen experimental input differs")
     output.mkdir(parents=True, exist_ok=False)
     require(shutil.disk_usage(output).free > budget["raw_bytes"], "Insufficient disk space")
     cache = build / "CMakeCache.txt"

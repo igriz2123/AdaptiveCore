@@ -1,0 +1,99 @@
+#include "MigrationCostPolicy.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+bool finite_nonnegative(double value) { return std::isfinite(value) && value >= 0; }
+
+bool size_in_range(std::size_t actual, std::size_t calibrated) {
+    return calibrated > 0 && actual > 0 && actual >= static_cast<double>(calibrated) / 2 &&
+        actual <= static_cast<double>(calibrated) * 2;
+}
+
+std::array<std::size_t, 4> counts(const WorkloadSnapshot& w) {
+    return {w.point_lookups, w.range_queries, w.inserts, w.deletes};
+}
+}
+
+std::optional<double> forecast_service(const MigrationCostOptions& o, IndexChoice family,
+                                       const WorkloadSnapshot& w, std::size_t entries, bool pessimistic) {
+    if (!w.total_operations || w.total_operations < o.minimum_window_operations) return {};
+    const auto n = counts(w);
+    const double writes = (static_cast<double>(w.inserts) + w.deletes) / w.total_operations;
+    const unsigned workload_class = writes == 0 ? 2U : writes >= .10 ? 1U : 0U;
+    const ServiceEstimate* selected = nullptr;
+    for (const auto& row : o.service) {
+        if (row.family != family || row.workload_class != workload_class || !size_in_range(entries, row.entries)) continue;
+        const auto distance = [entries](std::size_t expected) { return std::abs(std::log(double(entries) / expected)); };
+        if (!selected || distance(row.entries) < distance(selected->entries)) selected = &row;
+    }
+    if (!selected) return {};
+    double weighted = 0;
+    std::size_t accounted = 0;
+    for (std::size_t i = 0; i < n.size(); ++i) {
+        if (!n[i]) continue;
+        accounted += n[i];
+        if (!selected->samples[i] || selected->samples[i] < o.minimum_calibration_samples ||
+            !finite_nonnegative(selected->ns[i]) || !finite_nonnegative(selected->uncertainty_ns[i])) return {};
+        const auto error = selected->uncertainty_ns[i];
+        weighted += n[i] * std::max(0., selected->ns[i] + (pessimistic ? error : -error));
+    }
+    if (accounted != w.total_operations || !std::isfinite(weighted)) return {};
+    return weighted / w.total_operations;
+}
+
+MigrationCostScore score_migration(const MigrationCostOptions& o, IndexChoice source, IndexChoice target,
+                                   const WorkloadSnapshot& w, std::size_t entries, bool previous_guard) {
+    MigrationCostScore result{};
+    result.target = target;
+    result.active_ns = forecast_service(o, source, w, entries, false);
+    result.target_ns = forecast_service(o, target, w, entries, true);
+    if (!result.active_ns || !result.target_ns) {
+        result.reason = "insufficient service evidence";
+        return result;
+    }
+    const auto edge = std::find_if(o.transitions.begin(), o.transitions.end(), [&](const auto& row) {
+        return row.source == source && row.target == target && size_in_range(entries, row.entries);
+    });
+    if (edge == o.transitions.end() || !o.horizon_operations || !o.max_pending_mutations ||
+        !finite_nonnegative(o.request_rate) || !finite_nonnegative(o.minimum_net_ns) ||
+        !finite_nonnegative(o.temporary_budget_bytes) || !finite_nonnegative(o.migration_budget_ns) ||
+        !finite_nonnegative(edge->construction_ns_per_entry) || !finite_nonnegative(edge->preparation_ns_per_entry) ||
+        !finite_nonnegative(edge->replay_ns_per_mutation) || !finite_nonnegative(edge->overhead_ns) ||
+        !finite_nonnegative(edge->temporary_bytes_per_entry)) {
+        result.reason = "missing or invalid transition estimate or limits";
+        return result;
+    }
+    const double construction = edge->construction_ns_per_entry * entries;
+    const double preparation = edge->preparation_ns_per_entry * entries;
+    const double mutation_rate = o.request_rate * ((double(w.inserts) + w.deletes) / w.total_operations);
+    const double fixed = construction + preparation + edge->overhead_ns;
+    const double replay_fraction = mutation_rate * edge->replay_ns_per_mutation / 1e9;
+    if (!std::isfinite(replay_fraction) || replay_fraction >= .8) {
+        result.reason = "estimated replay pressure too high";
+        return result;
+    }
+    const double migration = fixed / (1. - replay_fraction) * (previous_guard ? 2. : 1.);
+    const double mutations = mutation_rate * migration / 1e9;
+    const double temporary = edge->temporary_bytes_per_entry * entries + mutations * 192.;
+    const double savings = (*result.active_ns - *result.target_ns) * o.horizon_operations;
+    if (!std::isfinite(migration) || !std::isfinite(mutations) || !std::isfinite(temporary) ||
+        !std::isfinite(savings)) {
+        result.reason = "non-finite forecast";
+        return result;
+    }
+    result.guaranteed_savings_ns = savings;
+    result.migration_ns = migration;
+    result.net_ns = savings - migration;
+    result.construction_ns = construction;
+    result.preparation_ns = preparation;
+    result.replay_ns = fixed * replay_fraction / (1. - replay_fraction);
+    result.projected_mutations = mutations;
+    result.temporary_bytes = temporary;
+    if (temporary > o.temporary_budget_bytes || migration > o.migration_budget_ns ||
+        mutations >= o.max_pending_mutations) result.reason = "resource forecast exceeds budget";
+    else if (*result.net_ns <= o.minimum_net_ns) result.reason = "insufficient conservative net benefit";
+    else { result.reason = "benefit clears threshold"; result.eligible = true; }
+    return result;
+}
