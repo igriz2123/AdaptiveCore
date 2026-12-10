@@ -37,4 +37,5 @@ public:
 
 // Stable process-lifetime descriptors. OfficialDynamicPGM requires the optional
 // adapter build. Unavailable, Hash and invalid identities are rejected explicitly.
+bool migration_backend_available(IndexChoice choice) noexcept;
 const MigrationBackend& migration_backend_for(IndexChoice choice);

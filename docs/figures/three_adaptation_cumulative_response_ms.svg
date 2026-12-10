@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="315" viewBox="0 0 900 315" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="24" y="33" text-anchor="start" font-family="Arial,sans-serif" font-size="21" fill="#172636">Cumulative response time (ms)</text>
+<path d="M 473.3880499162644 52 V 260" stroke="#697685" stroke-dasharray="4 4"/>
+<text x="338" y="73" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">stable (n=19)</text>
+<path d="M 395.7437478034367 68 H 806.3448275862067" stroke="#146669" stroke-width="3"/>
+<circle cx="556.6789993691593" cy="68" r="5" fill="#146669"/>
+<text x="338" y="112" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">long (n=20)</text>
+<path d="M 389.900931979412 107 H 566.039640478002" stroke="#146669" stroke-width="3"/>
+<circle cx="484.34564755132726" cy="107" r="5" fill="#146669"/>
+<text x="338" y="151" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">brief (n=20)</text>
+<path d="M 402.6276681634928 146 H 710.737225525914" stroke="#146669" stroke-width="3"/>
+<circle cx="538.1779576523824" cy="146" r="5" fill="#146669"/>
+<text x="338" y="190" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">pressure (n=19)</text>
+<path d="M 425.9750902443092 185 H 588.2667244074637" stroke="#146669" stroke-width="3"/>
+<circle cx="497.8050755647922" cy="185" r="5" fill="#146669"/>
+<text x="338" y="229" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">real-ranges-reversals (n=20)</text>
+<path d="M 385.6551724137931 224 H 584.0742695811189" stroke="#146669" stroke-width="3"/>
+<circle cx="488.63088837837023" cy="224" r="5" fill="#146669"/>
+<text x="352.0" y="278" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-3.21</text>
+<text x="449.6" y="278" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-0.629</text>
+<text x="547.2" y="278" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">1.95</text>
+<text x="644.8" y="278" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">4.53</text>
+<text x="742.4000000000001" y="278" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">7.12</text>
+<text x="840.0" y="278" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">9.7</text>
+<text x="596.0" y="303" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#172636">cost-three − cost-binary, paired 95% interval</text>
+</svg>

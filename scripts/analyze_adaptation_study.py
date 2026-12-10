@@ -26,10 +26,12 @@ def analyze(raw, out):
         item = read_job(raw, r)
         ops = rows(path / "performance_operations.csv")
         run, = rows(path / "performance_run.csv")
-        events = rows(path / "performance_controller.csv")
         attempts = rows(path / "performance_migrations.csv")
         forecasts = rows(path / "decision_costs.csv") if (path / "decision_costs.csv").is_file() else []
-        started = (x for x in forecasts if x["Selected"] == "true" and x["Action"] == "1")
+        accepted = [x for x in forecasts if x["Selected"] == "true" and x["Action"] == "1"]
+        if case["arm"].startswith("cost-"):
+            require(len(accepted) == len(attempts), f"Missing accepted cost decision in {case['id']}")
+        started = iter(accepted)
         decisions.extend({"id": case["id"], **x} for x in forecasts)
         item.update(cumulative_response_ms=sum(int(op["ResponseLatencyNs"]) for op in ops)/1e6,
                     attempts=len(attempts), completed=sum(x["State"] == "Completed" for x in attempts),
@@ -37,7 +39,8 @@ def analyze(raw, out):
                     rejection_windows=len({x["Window"] for x in forecasts if x["Action"] != "1"
                                            and x["ObservedState"] in ("Idle", "Cancelled", "Failed", "Completed")}),
                     total_migration_ms=sum(int(x["MigrationTotalNs"]) for x in attempts)/1e6,
-                    maximum_pending=max((int(x["MaximumPendingEntries"]) for x in attempts), default=0))
+                    maximum_pending=max((int(x["MaximumPendingEntries"]) for x in attempts), default=0),
+                    maximum_sequence_lag=max((int(x["MaximumObservedSequenceLag"]) for x in attempts), default=0))
         jobs.append(item)
         active, last = case["initial"], 0
         end = int(run["ForegroundRuntimeNs"])
@@ -46,17 +49,23 @@ def analyze(raw, out):
         last_write = int(run["LastSuccessfulMutationReturnNs"])
         for x in attempts:
             prediction = next(started, None)
+            if prediction:
+                require((prediction["Active"], prediction["Candidate"]) == (x["SourceFamily"], x["MigrationTargetFamily"]),
+                        f"Forecast and migration edges disagree in {case['id']}")
             observed = int(x["MigrationTotalNs"])
             upper, lower = int(x["PublicationObservedUpperBoundNs"]), int(x["ReadyObservedNs"])
             def boundary(t):
                 if x["State"] != "Completed": return x["State"]
                 return "during" if upper and upper < t else "after" if lower >= t else "boundary uncertain"
             migrations.append({"id": case["id"], "cell": case["cell"], "arm": case["arm"],
-                               "offer_convergence": boundary(deadline), "write_convergence": boundary(last_write),
+                               "offer_convergence": boundary(deadline),
+                               "write_convergence": boundary(last_write) if last_write else "no mutations",
                                "estimated_ns": prediction["MigrationNs"] if prediction else None,
+                               "forecast_error_ns": observed - float(prediction["MigrationNs"]) if prediction else None,
                                "observed_ns": observed, **{k: x[k] for k in
                                ("SourceFamily", "MigrationTargetFamily", "State", "Reason", "SnapshotNs", "BuildNs",
-                                "ActiveReplayNs", "ModelPrepareNs", "CatchupWallNs", "CutoverNs", "MaximumPendingEntries")}})
+                                "ActiveReplayNs", "ModelPrepareNs", "CatchupWallNs", "CutoverNs", "MaximumPendingEntries",
+                                "MaximumObservedSequenceLag")}})
             if x["State"] == "Completed":
                 observed_at = max(last, min(end, upper))
                 durations[active] += observed_at - last
@@ -64,14 +73,27 @@ def analyze(raw, out):
         durations[active] += max(0, end-last)
         backend_time.extend({"id": case["id"], "family": family, "foreground_interval_ms": ns/1e6}
                             for family, ns in durations.items())
-    for name, records in (("validity", validity), ("per_job", jobs), ("decision_costs", decisions),
+    identity = {job["id"]: (job["cell"], job["arm"]) for job in jobs}
+    residence = Counter()
+    arrivals = Counter()
+    publications = Counter()
+    for row in backend_time:
+        residence[*identity[row["id"]], row["family"]] += row["foreground_interval_ms"]
+    for row in migrations:
+        key = row["cell"], row["arm"], row["MigrationTargetFamily"]
+        arrivals[key] += 1
+        publications[key] += row["State"] == "Completed"
+    selection = [{"cell": cell, "arm": arm, "family": family, "attempts": arrivals[cell, arm, family],
+                  "publications": publications[cell, arm, family], "foreground_interval_ms": residence[cell, arm, family]}
+                 for cell, arm in sorted(set(identity.values())) for family in ("BPlusTree", "PGM", "OfficialDynamicPGM")]
+    for name, records in (("validity", validity), ("per_job", jobs), ("decision_costs", decisions), ("backend_selection", selection),
                           ("migration_outcomes", migrations), ("backend_time", backend_time)):
         if records:
             save_csv(out / f"{name}.csv", records)
     metrics = ("response_p50_ms", "response_p95_ms", "response_p99_ms", "service_p50_ms", "service_p95_ms",
                "service_p99_ms", "cumulative_response_ms", "scheduled_window_ops_s", "drain_ops_s",
                "process_cpu_ms", "process_peak_mib", "process_end_private_mib", "total_migration_ms",
-               "maximum_pending", "attempts", "completed", "cancelled", "rejection_windows")
+               "maximum_pending", "maximum_sequence_lag", "attempts", "completed", "cancelled", "rejection_windows")
     groups = defaultdict(dict)
     for j in jobs:
         groups[j["cell"], j["arm"]][j["seed"]] = j

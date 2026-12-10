@@ -66,6 +66,7 @@ const char* performance_backend_name(PerformanceBackend b) {
 const char* arrival_mode_name(ArrivalMode a) { return a == ArrivalMode::Scheduled ? "ScheduledOpenLoop" : a == ArrivalMode::Direct ? "DirectCalibration" : "UnlimitedClosedLoop"; }
 const char* performance_control_name(PerformanceControl c) {
     if (c == PerformanceControl::CostAware) return "CostAware";
+    if (c == PerformanceControl::CostAwareThree) return "CostAwareThree";
     return c == PerformanceControl::Manual ? "ManualTarget" : c == PerformanceControl::Controller
         ? "ControllerCancellationEnabled" : "ControllerReversalCancellationDisabled";
 }
@@ -85,13 +86,15 @@ bool performance_latency_sample_selected(std::size_t id, std::uint32_t seed, std
 }
 
 PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceOptions& options) {
+    const bool cost_three = options.control == PerformanceControl::CostAwareThree;
+    const bool cost_mode = options.control == PerformanceControl::CostAware || cost_three;
     const bool official = options.backend == PerformanceBackend::OfficialDynamicPGM ||
         options.initial == IndexChoice::OfficialDynamicPGM ||
         (options.backend == PerformanceBackend::Online && options.control == PerformanceControl::Manual &&
          options.target == IndexChoice::OfficialDynamicPGM);
     if (official) {
         (void)migration_backend_for(IndexChoice::OfficialDynamicPGM);
-        if (options.control != PerformanceControl::Manual || options.backend == PerformanceBackend::Historical)
+        if ((options.control != PerformanceControl::Manual && !cost_three) || options.backend == PerformanceBackend::Historical)
             throw std::invalid_argument("Official Dynamic PGM requires explicit benchmark configuration");
     }
     if (options.checked_replies && (!options.backend_comparison || options.clients != 1 ||
@@ -104,8 +107,9 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     if ((options.backend != PerformanceBackend::BPlusTree && options.backend != PerformanceBackend::PGM && options.backend != PerformanceBackend::Historical && options.backend != PerformanceBackend::Online && options.backend != PerformanceBackend::OfficialDynamicPGM) ||
         (options.arrival != ArrivalMode::Direct && options.arrival != ArrivalMode::Unlimited && options.arrival != ArrivalMode::Scheduled) ||
         (options.control != PerformanceControl::Manual && options.control != PerformanceControl::Controller &&
-         options.control != PerformanceControl::ControllerNoCancellation && options.control != PerformanceControl::CostAware) ||
-        ((options.control == PerformanceControl::CostAware) != options.controller.cost.has_value()) ||
+         options.control != PerformanceControl::ControllerNoCancellation && !cost_mode) ||
+        (cost_mode != options.controller.cost.has_value()) ||
+        (cost_mode && options.controller.cost->include_official != cost_three) ||
         (options.backend != PerformanceBackend::Online && options.control != PerformanceControl::Manual))
         throw std::invalid_argument("Invalid backend/arrival/control mode combination");
     if (options.pressure_validation && (options.control != PerformanceControl::Manual ||

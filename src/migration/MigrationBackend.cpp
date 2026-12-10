@@ -88,6 +88,20 @@ public:
 #endif
 } // namespace
 
+bool migration_backend_available(IndexChoice choice) noexcept {
+    switch (choice) {
+    case IndexChoice::BPlusTree:
+    case IndexChoice::PGM:
+        return true;
+#ifdef ADAPTIVECORE_ENABLE_OFFICIAL_PGM
+    case IndexChoice::OfficialDynamicPGM:
+        return true;
+#endif
+    default:
+        return false;
+    }
+}
+
 const MigrationBackend& migration_backend_for(IndexChoice choice) {
     switch (choice) {
     case IndexChoice::BPlusTree: {
@@ -108,6 +122,6 @@ const MigrationBackend& migration_backend_for(IndexChoice choice) {
 #endif
     }
     default:
-        throw std::invalid_argument("Online migration supports BPlusTree and PGM only");
+        throw std::invalid_argument("Unsupported online migration backend identity");
     }
 }

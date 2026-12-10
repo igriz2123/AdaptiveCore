@@ -1,5 +1,6 @@
 #include "TestCheck.h"
 #include "../src/adaptive/OnlineMigrationController.h"
+#include "../src/migration/MigrationBackend.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -93,7 +94,7 @@ void test_cost_model() {
     CHECK(!score_migration(o, source, target, w, 8, false).eligible);
 }
 
-void test_cost_lifecycle() {
+void test_cost_lifecycle(IndexChoice target = IndexChoice::PGM) {
     Pause pause;
     OnlineMigrationOptions migration;
     bool pause_first = true;
@@ -106,11 +107,21 @@ void test_cost_lifecycle() {
     o.persistence_windows = 2;
     o.cooldown_windows = 3;
     o.cost = synthetic_costs();
+    if (target == IndexChoice::OfficialDynamicPGM) {
+        o.cost->include_official = true;
+        for (auto& row : o.cost->service)
+            if (row.family == IndexChoice::PGM) row.family = target;
+        for (auto& row : o.cost->transitions) {
+            if (row.source == IndexChoice::PGM) row.source = target;
+            if (row.target == IndexChoice::PGM) row.target = target;
+        }
+    }
     OnlineMigrationController controller(index, o);
     observe_window(controller, OperationType::PointLookup);
     CHECK(controller.decision_events().back().action == OnlineMigrationAction::NoAction);
     observe_window(controller, OperationType::PointLookup);
     CHECK(controller.decision_events().back().action == OnlineMigrationAction::StartMigration);
+    CHECK(controller.decision_events().back().selected == target);
     pause.wait();
     index.insert(0, "updated");
     observe_window(controller, OperationType::Insert);
@@ -125,8 +136,100 @@ void test_cost_lifecycle() {
     observe_window(controller, OperationType::PointLookup);
     CHECK(controller.decision_events().back().action == OnlineMigrationAction::SuppressedByCooldown);
     observe_window(controller, OperationType::PointLookup);
-    complete(index, IndexChoice::PGM);
+    complete(index, target);
     CHECK(index.mutation_sequence() == 9 && index.range(0,7).size() == 8);
+}
+
+const IndexChoice families[] = {IndexChoice::BPlusTree, IndexChoice::PGM, IndexChoice::OfficialDynamicPGM};
+
+OnlineControllerOptions three_costs(IndexChoice preferred) {
+    auto options = immediate();
+    options.cost = synthetic_costs();
+    auto& cost = *options.cost;
+    cost.include_official = true;
+    cost.service.clear();
+    cost.transitions.clear();
+    for (const auto source : families) {
+        const double point_ns = source == preferred ? 10 : 1000;
+        cost.service.push_back({source, 2, {point_ns, 0, 0, 0}, {}, {64, 0, 0, 0}, 8});
+        for (const auto target : families)
+            if (source != target) cost.transitions.push_back({source, target, 10, 10, 10, 40, 100, 8});
+    }
+    return options;
+}
+
+void test_three_backend_paths() {
+    for (const auto source : families) {
+        if (!migration_backend_available(source)) continue;
+        for (const auto target : families) {
+            if (source == target || !migration_backend_available(target)) continue;
+            Pause build, drain;
+            OnlineMigrationOptions migration;
+            migration.on_stage = [&](MigrationState stage) {
+                if (stage == MigrationState::Building) build.stop();
+                if (stage == MigrationState::DrainingOldReaders) drain.stop();
+            };
+            OnlineAdaptiveIndex index(source, migration);
+            populate(index);
+            OnlineMigrationController controller(index, three_costs(target));
+            observe_window(controller, OperationType::PointLookup);
+            const auto decision = controller.decision_events().back();
+            CHECK(decision.active_family == source && decision.action == OnlineMigrationAction::StartMigration &&
+                  decision.selected == target && decision.scores.size() == 2);
+            build.wait();
+            CHECK(index.current_choice() == source && index.find(4) == "seed");
+            CHECK(index.insert_sequenced(4, "changed") == 9);
+            CHECK(index.erase_sequenced(7) == 10);
+            CHECK(index.insert_sequenced(20, "new") == 11);
+            auto lease = std::make_optional(index.acquire_read());
+            build.resume();
+            drain.wait();
+            const auto published = index.migration_status();
+            CHECK(index.current_choice() == target && published.source == source && published.target == target);
+            CHECK(published.cutover_committed && published.retired_generation_present &&
+                  published.cutover_sequence == 11 && published.candidate_sequence == 11);
+            CHECK(lease->find(4) == "changed" && !lease->find(7) && lease->find(20) == "new");
+            CHECK(index.insert_sequenced(4, "post") == 12);
+            CHECK(lease->find(4) == "changed");
+            lease.reset();
+            drain.resume();
+            complete(index, target);
+            const auto terminal = index.migration_status();
+            CHECK(terminal.old_index_reclaimed && !terminal.retired_generation_present && terminal.log_current_entries == 0 &&
+                  terminal.replayed_mutations == 3 && terminal.captured_mutations == 3);
+            const std::vector<Index::Entry> expected{{0,"seed"}, {1,"seed"}, {2,"seed"}, {3,"seed"},
+                                                     {4,"post"}, {5,"seed"}, {6,"seed"}, {20,"new"}};
+            CHECK(index.range(-100, 100) == expected && index.mutation_sequence() == 12);
+            for (const auto& [key, value] : expected) CHECK(index.find(key) == value);
+            CHECK(!index.find(7));
+        }
+    }
+}
+
+void test_three_backend_eligibility() {
+    const auto official = IndexChoice::OfficialDynamicPGM;
+    const auto pgm = IndexChoice::PGM;
+    for (const auto educational_ns : {10., 1000.}) {
+        auto options = three_costs(official);
+        options.cost->service[1].ns[0] = educational_ns;
+        OnlineAdaptiveIndex index;
+        populate(index);
+        OnlineMigrationController controller(index, options);
+        observe_window(controller, OperationType::PointLookup);
+        const auto event = controller.decision_events().back();
+        CHECK(event.scores.size() == 2 && event.scores.back().target == official);
+        if (educational_ns == 10.) { // Exact tie with official when it is available.
+            CHECK(event.selected == pgm);
+            complete(index, pgm);
+        } else if (migration_backend_available(official)) {
+            CHECK(event.selected == official);
+            complete(index, official);
+        } else {
+            CHECK(!event.selected && !event.scores.back().eligible && !event.scores.back().net_ns &&
+                  event.scores.back().reason == "backend unavailable in this build");
+            CHECK(index.current_choice() == IndexChoice::BPlusTree);
+        }
+    }
 }
 
 void test_stable_read_workload() {
@@ -457,6 +560,9 @@ void test_concurrent_observations() {
 int main() {
     test_cost_model();
     test_cost_lifecycle();
+    if (migration_backend_available(IndexChoice::OfficialDynamicPGM)) test_cost_lifecycle(IndexChoice::OfficialDynamicPGM);
+    test_three_backend_paths();
+    test_three_backend_eligibility();
     test_stable_read_workload();
     test_write_and_range_workloads();
     test_reversal_and_duplicate_cancellation();

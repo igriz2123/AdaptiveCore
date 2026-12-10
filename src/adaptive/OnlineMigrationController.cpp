@@ -1,4 +1,5 @@
 #include "OnlineMigrationController.h"
+#include "../migration/MigrationBackend.h"
 
 #include <stdexcept>
 #include <cmath>
@@ -159,10 +160,18 @@ void OnlineMigrationController::decide_cost(OnlineControllerDecision& event, con
     const auto active = event.active_family;
     const bool guarded = status.state == MigrationState::Cancelled && status.reason != "explicit cancellation";
     const bool adverse = guarded || status.state == MigrationState::Failed;
-    for (const auto candidate : {IndexChoice::BPlusTree, IndexChoice::PGM}) {
-        if (candidate != active) event.scores.push_back(
-            score_migration(cost, active, candidate, event.workload, *event.observed_entries,
-                            adverse && candidate == status.target));
+    // This order also determines the winner of an exact net benefit tie.
+    for (const auto candidate : {IndexChoice::BPlusTree, IndexChoice::PGM, IndexChoice::OfficialDynamicPGM}) {
+        if (candidate == active || (candidate == IndexChoice::OfficialDynamicPGM && !cost.include_official)) continue;
+        if (migration_backend_available(candidate)) {
+            event.scores.push_back(score_migration(cost, active, candidate, event.workload,
+                                                    *event.observed_entries, adverse && candidate == status.target));
+        } else {
+            MigrationCostScore unavailable{};
+            unavailable.target = candidate;
+            unavailable.reason = "backend unavailable in this build";
+            event.scores.push_back(std::move(unavailable));
+        }
     }
     if (!terminal(status.state)) {
         cost_previous_.reset();
@@ -185,17 +194,19 @@ void OnlineMigrationController::decide_cost(OnlineControllerDecision& event, con
         } else event.reason = "publication or lifecycle won cancellation race";
         return;
     }
+    const MigrationCostScore* best = nullptr;
     for (const auto& score : event.scores) {
         if (!score.eligible) continue;
-        event.selected = score.target;
-        break;
+        if (!best || *score.net_ns > *best->net_ns) best = &score;
     }
-    if (!event.selected) {
+    if (!best) {
         cost_previous_.reset();
         cost_persistence_ = 0;
-        event.reason = event.scores.empty() ? "no alternative candidate" : event.scores.front().reason;
+        event.reason = event.scores.empty() ? "no alternative candidate" : event.scores.size() == 1
+            ? event.scores.front().reason : "no alternative meets cost and eligibility requirements";
         return;
     }
+    event.selected = best->target;
     if (cost_previous_ != event.selected) {
         cost_previous_ = event.selected;
         cost_persistence_ = 1;

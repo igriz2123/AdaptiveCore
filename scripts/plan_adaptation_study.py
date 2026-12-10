@@ -1,5 +1,6 @@
 """Prepare isolated calibration, preflight and frozen adaptation plans."""
 import argparse
+from itertools import permutations
 import json
 import math
 from pathlib import Path
@@ -22,6 +23,17 @@ def definitions():
         ("brief", 768, 8000, False, [(576, WRITE), (192, POINT), (768, WRITE)]),
         ("reversals", 768, 8000, False, [(256, mix) for mix in (POINT, WRITE, POINT, WRITE, POINT, WRITE)]),
         ("pressure", 2048, 16000, True, [(256, POINT), (1280, WRITE)]),
+    ]
+
+
+def three_definitions():
+    return [
+        ("stable", 768, 8000, False, [(1024, POINT)]),
+        ("long", 768, 8000, False, [(256, WRITE), (768, POINT)]),
+        ("brief", 768, 8000, False, [(384, WRITE), (128, READ), (512, WRITE)]),
+        ("pressure", 2048, 16000, True, [(256, POINT), (768, WRITE)]),
+        ("real-ranges-reversals", 768, 8000, True, [(256, mix) for mix in (POINT, RANGE, READ, RANGE)],
+         "build/real_scalability_20261209/datasets/usgs.keys"),
     ]
 
 
@@ -117,22 +129,31 @@ def calibrate(raw, output, supplemental=None):
 
 def plan(args):
     exe = (args.build / "AdaptiveCoreResearchPilot.exe").resolve()
+    three = args.study == "three"
+    families = tuple(LABEL) if three else ("bplus", "pgm")
+    cells = three_definitions() if three else definitions()
     if args.scope in ("calibration", "readonly"):
         cases = []
         for size in (768, 2048):
-            for seed in (10400, 10401, 10402):
+            for seed in (10600, 10601, 10602) if three else (10400, 10401, 10402):
                 flavors = (("readonly", (9200, 800, 0)),) if args.scope == "readonly" else (("read", READ), ("write", WRITE))
+                if three and args.scope == "calibration":
+                    flavors += (("readonly", (9200, 800, 0)),)
                 for flavor, mix in flavors:
                     cell = (f"cal-{size}-{flavor}", size, 8000, False, [(1024, mix)])
-                    cases.extend(make_case(cell, seed, arm) for arm in ("fixed-bplus", "fixed-pgm"))
+                    cases.extend(make_case(cell, seed, f"fixed-{family}") for family in families)
                     if flavor == "write":
-                        cases.extend(make_case(cell, seed, arm) for arm in ("edge-bplus-pgm", "edge-pgm-bplus"))
+                        cases.extend(make_case(cell, seed, f"edge-{source}-{target}")
+                                     for source, target in permutations(families, 2))
     else:
         require(args.table and args.table.is_file(), "Missing calibrated table")
-        seeds = range(10500, 10520) if args.scope == "final" else (10450, 10451)
+        base = 10700 if three else 10500
+        seeds = range(base, base + 20) if args.scope == "final" else (base - 50, base - 49)
         cases = []
         arms = ["legacy", "cost-binary", "fixed-bplus", "fixed-pgm"]
-        for cell in definitions():
+        if three:
+            arms = ["legacy", "cost-binary", "cost-three", "fixed-bplus", "fixed-official", "fixed-pgm"]
+        for cell in cells:
             for i, seed in enumerate(seeds):
                 start = i % len(arms)
                 ordered = arms[start:] + arms[:start]
@@ -140,13 +161,14 @@ def plan(args):
                     ordered.reverse()
                 for tier in ("timed", "checked") if i in (0, 5, 10, 15) else ("timed",):
                     cases.extend(make_case(cell, seed, arm, tier, args.table) for arm in ordered)
-    limits = {"wall_seconds": 280 if args.scope != "final" else 850, "raw_bytes": (160 if args.scope != "final" else 720) * 2**20,
+    raw_limit = (960 if args.scope == "final" else 160) if three else (720 if args.scope == "final" else 160)
+    limits = {"wall_seconds": 280 if args.scope != "final" else 850, "raw_bytes": raw_limit * 2**20,
               "job_timeout_seconds": 12, "max_job_bytes": 8 * 2**20, "peak_working_set_bytes": 384 * 2**20}
     estimates = {}
     if args.scope == "final":
         require(args.confirmation, "Final plan requires preflight")
         ledger = [json.loads(line) for line in args.confirmation.read_text().splitlines()]
-        require(len(ledger) == len(definitions()) * len(arms) * 3 and all("error" not in r for r in ledger),
+        require(len(ledger) == len(cells) * len(arms) * 3 and all("error" not in r for r in ledger),
                 "Preflight did not pass")
         estimates = {"seconds": math.ceil(1.5 * sum(r["wall_seconds"] for r in ledger) / len(ledger) * len(cases)),
                      "job_bytes": math.ceil(1.4 * ledger[-1]["cumulative_job_bytes"] / len(ledger) * len(cases)),
@@ -163,14 +185,22 @@ def plan(args):
         c["expected_fingerprint"] = fingerprints[key]
     sources = {p.relative_to(ROOT).as_posix(): digest(p) for p in (ROOT / "src").rglob("*") if p.is_file()}
     for path in ("CMakeLists.txt", "scripts/run_optional_study.py", "scripts/plan_adaptation_study.py",
+                 "scripts/analyze_adaptation_study.py", "scripts/analyze_optional_study.py",
                  "tests/OnlineMigrationControllerTests.cpp"):
         sources[path] = digest(ROOT / path)
-    dump(args.output, {"study": "binary-cost-aware", "scope": args.scope if args.scope in ("final", "preflight") else "preflight",
-                       "source_commit": git("rev-parse", "HEAD"), "source_files": sources, "official_pgm": "OFF",
+    inputs = {c["options"]["key-file"] for c in cases if "key-file" in c["options"]}
+    if args.table:
+        inputs.add(args.table.as_posix())
+    comparisons = ([["cost-three", other] for other in ("cost-binary", "legacy", "fixed-bplus", "fixed-official", "fixed-pgm")]
+                   if three else [["cost-binary", other] for other in ("legacy", "fixed-bplus", "fixed-pgm")])
+    primary = "Three-backend minus cost binary" if three else "Cost binary minus legacy"
+    dump(args.output, {"study": "three-backend-cost-aware" if three else "binary-cost-aware",
+                       "scope": args.scope if args.scope in ("final", "preflight") else "preflight",
+                       "source_commit": git("rev-parse", "HEAD"), "source_files": sources, "official_pgm": "ON" if three else "OFF",
                        "executable_sha256": digest(exe), "budget": limits, "estimate": estimates,
-                       "input_files": {args.table.as_posix(): digest(args.table)} if args.table else {},
-                       "expected_jobs": len(cases),
-                       "primary": "Cost binary minus legacy paired cumulative response time and window throughput. "
+                       "input_files": {path: digest(ROOT / path) for path in sorted(inputs)},
+                       "expected_jobs": len(cases), "comparisons": comparisons,
+                       "primary": primary + " paired cumulative response time and window throughput. "
                                   "95% pointwise percentile bootstrap over matched seeds; dispatch p99 <=1 ms.",
                        "validity": "Retain every outcome-valid run. Check exact once, final state and ordered mutation "
                                    "journal, authoritative family, parity and reclamation; check replies on companion seeds.",
@@ -185,6 +215,7 @@ if __name__ == "__main__":
     parser.add_argument("--table", type=Path)
     parser.add_argument("--confirmation", type=Path)
     parser.add_argument("--supplemental", type=Path)
+    parser.add_argument("--study", choices=("binary", "three"), default="binary")
     args = parser.parse_args()
     if args.scope == "fit":
         calibrate(args.build, args.output, args.supplemental)

@@ -193,10 +193,11 @@ void test_factory_configuration_and_rejection() {
     CHECK(concrete_tree && concrete_tree->max_keys_per_node() == 3);
     CHECK(concrete_pgm && concrete_pgm->error_bound() == 5);
     for (auto unsupported : {IndexChoice::Hash, static_cast<IndexChoice>(999)}) {
+        CHECK(!migration_backend_available(unsupported));
         bool rejected = false;
         try { (void)migration_backend_for(unsupported); }
         catch (const std::invalid_argument& error) {
-            rejected = std::string(error.what()) == "Online migration supports BPlusTree and PGM only";
+            rejected = std::string(error.what()) == "Unsupported online migration backend identity";
         }
         CHECK(rejected);
         OnlineAdaptiveIndex index;

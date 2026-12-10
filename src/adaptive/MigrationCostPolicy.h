@@ -41,6 +41,7 @@ struct MigrationCostOptions {
     double reversal_margin_ns_per_operation = 100;
     double temporary_budget_bytes = 32 * 1024 * 1024;
     double migration_budget_ns = 1000000000;
+    bool include_official = false;
 };
 
 struct MigrationCostScore {

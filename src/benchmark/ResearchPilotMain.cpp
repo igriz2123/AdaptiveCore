@@ -134,10 +134,12 @@ int main(int argc,char* argv[]) {
         o.migration.maximum_pending_mutations=number("maximum-pending",4096);o.migration.migration_timeout=std::chrono::milliseconds(number("deadline-ms",30000));o.settle_timeout=std::chrono::milliseconds(number("settle-ms",5000));
         const auto control = get("control", "manual");
         if (control == "legacy" || control == "controller") o.control = PerformanceControl::Controller;
-        else if (control == "cost") {
-            o.control = PerformanceControl::CostAware;
+        else if (control == "cost" || control == "cost-three") {
+            const bool three = control == "cost-three";
+            o.control = three ? PerformanceControl::CostAwareThree : PerformanceControl::CostAware;
             o.controller.cost = load_costs(get("cost-table", ""));
             auto& cost = *o.controller.cost;
+            cost.include_official = three;
             cost.request_rate = s.offered_ops_per_second;
             cost.horizon_operations = number("horizon-ops", 4096);
             cost.temporary_budget_bytes = number("temporary-budget", 32 * 1024 * 1024);
