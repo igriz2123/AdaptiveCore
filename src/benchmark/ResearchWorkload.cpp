@@ -1,12 +1,33 @@
 #include "ResearchWorkload.h"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <numeric>
 #include <random>
 #include <stdexcept>
+
+std::vector<int> load_research_keys(const std::string& path, std::size_t expected_count) {
+    std::ifstream file(path);
+    if (!file) throw std::invalid_argument("Cannot open dataset key file");
+    std::vector<int> keys;
+    for (std::string line; std::getline(file, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        int key = 0;
+        const auto end = line.data() + line.size();
+        const auto parsed = std::from_chars(line.data(), end, key);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || (!keys.empty() && key <= keys.back()) ||
+            keys.size() == expected_count)
+            throw std::invalid_argument("Dataset keys must be sorted unique signed integers");
+        keys.push_back(key);
+    }
+    if (file.bad() || keys.size() != expected_count)
+        throw std::invalid_argument("Dataset key count differs from configured initial size");
+    return keys;
+}
 
 void validate_research_workload(const ResearchWorkloadSpec& s) {
     const std::array<unsigned,6> weights{s.point_read_bps,s.range_bps,s.new_insert_bps,s.overwrite_bps,s.delete_bps,s.failed_delete_bps};
@@ -23,6 +44,11 @@ void validate_research_workload(const ResearchWorkloadSpec& s) {
     if (s.delete_bps > s.new_insert_bps &&
         s.total_operations * static_cast<std::uint64_t>(s.delete_bps-s.new_insert_bps) / 10000 >= s.initial_population-s.clients)
         throw std::invalid_argument("Delete mix exhausts population: shorten trace or balance inserts");
+    if (!s.dataset_keys.empty() && (s.dataset_keys.size() != s.initial_population || s.clients != 1 ||
+            s.new_insert_bps || s.delete_bps || s.failed_delete_bps || s.prefix_operations ||
+            !std::is_sorted(s.dataset_keys.begin(), s.dataset_keys.end()) ||
+            std::adjacent_find(s.dataset_keys.begin(), s.dataset_keys.end()) != s.dataset_keys.end()))
+        throw std::invalid_argument("Dataset studies require sorted unique keys and a single-client read/overwrite trace");
 }
 ResearchWorkload generate_research_workload(const ResearchWorkloadSpec& s) {
     validate_research_workload(s);
@@ -32,7 +58,11 @@ ResearchWorkload generate_research_workload(const ResearchWorkloadSpec& s) {
     std::vector<Index::Entry> initial;
     std::vector<std::vector<int>> live(s.clients), deleted(s.clients);
     std::vector<int> next(s.clients);
-    for(std::size_t i=0;i<s.initial_population;++i) { initial.emplace_back(static_cast<int>(i),value());live[i%s.clients].push_back(static_cast<int>(i)); }
+    for(std::size_t i=0;i<s.initial_population;++i) {
+        const int key = s.dataset_keys.empty() ? static_cast<int>(i) : s.dataset_keys[i];
+        initial.emplace_back(key, value());
+        live[i%s.clients].push_back(key);
+    }
     for(std::size_t c=0;c<s.clients;++c) {
         next[c]=static_cast<int>(s.initial_population);
         while(static_cast<std::size_t>(next[c])%s.clients!=c)++next[c];
@@ -63,11 +93,24 @@ ResearchWorkload generate_research_workload(const ResearchWorkloadSpec& s) {
         switch(kinds[i]) {
         case 0: {
             const bool hit=rng()%10000<s.point_hit_bps;
-            request.key=hit?keys[pick()]:-static_cast<int>(i+1);
+            if (hit) request.key = keys[pick()];
+            else if (s.dataset_keys.empty()) request.key = -static_cast<int>(i + 1);
+            else if (keys.front() > std::numeric_limits<int>::min()) request.key = keys.front() - 1;
+            else {
+                auto gap = std::adjacent_find(keys.begin(), keys.end(), [](int a, int b) { return a + 1 != b; });
+                request.key = gap == keys.end() ? keys.back() + 1 : *gap + 1;
+            }
             w.point_hits+=hit;w.point_misses+=!hit;break;
         }
-        case 1: request.operation=OperationType::RangeQuery;request.key=keys[pick()];
-            request.upper_key=request.key+static_cast<int>((s.initial_population*s.range_selectivity_bps+9999)/10000);break;
+        case 1: {
+            request.operation=OperationType::RangeQuery;
+            const auto first = pick();
+            const auto width = (s.initial_population*s.range_selectivity_bps+9999)/10000;
+            request.key = keys[first];
+            request.upper_key = s.dataset_keys.empty() ? request.key + static_cast<int>(width)
+                : keys[std::min(first + width, keys.size() - 1)];
+            break;
+        }
         case 2: {
             request.operation=OperationType::Insert;
             if(s.reuse_deleted_keys&&!dead.empty()) {request.key=dead.back();dead.pop_back();}
@@ -84,7 +127,8 @@ ResearchWorkload generate_research_workload(const ResearchWorkloadSpec& s) {
         requests.push_back({i+1,s.prefix_operations&&i>=s.prefix_operations?2U:1U,std::move(request)});
     }
     w.trace=prepare_workload_trace(std::move(initial),std::move(requests),s.seed);
-    w.trace.generator=s.hot_keys ? "ResearchHotOwnedKeysV1" : "ResearchUniformOwnedKeysV1";
+    w.trace.generator=s.dataset_keys.empty() ? (s.hot_keys ? "ResearchHotOwnedKeysV1" : "ResearchUniformOwnedKeysV1")
+        : (s.hot_keys ? "ResearchDatasetHotKeysV1" : "ResearchDatasetUniformKeysV1");
     if(w.trace.new_key_inserts!=w.operation_counts[2]||w.trace.existing_key_updates!=w.operation_counts[3]||w.trace.successful_deletes!=w.operation_counts[4])
         throw std::logic_error("Research mutation composition mismatch");
     return w;
@@ -106,7 +150,9 @@ void write_research_workload_metadata(const std::string& directory,const Researc
     f<<',';
     if(mutations)f<<overall[4]/mutations;
     f<<','<<s.value_bytes<<','<<(s.hot_keys ? "NinetyPercentFirstDecileLiveSlots" : "PseudoUniformModuloOwnedLiveKeys")<<','
-     <<s.point_hit_bps<<','<<s.range_selectivity_bps<<",NominalWidthRelativeToInitialKeyDomain,"<<s.reuse_deleted_keys;
+     <<s.point_hit_bps<<','<<s.range_selectivity_bps<<','
+     <<(s.dataset_keys.empty() ? "NominalWidthRelativeToInitialKeyDomain" : "AdjacentKeysFromSelectedStart")
+     <<','<<s.reuse_deleted_keys;
     for(auto n:w.operation_counts)f<<','<<n;
     f<<','<<w.trace.reinsert_after_delete<<','<<w.point_hits<<','<<w.point_misses<<','<<w.peak_population<<','<<w.trace.final_reference.size()<<'\n';
     f.flush();if(!f)throw std::runtime_error("Research metadata write failed");

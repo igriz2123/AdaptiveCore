@@ -14,6 +14,7 @@ struct ResearchWorkloadSpec {
     std::uint32_t seed = 2026;
     bool reuse_deleted_keys = true;
     bool hot_keys = false;
+    std::vector<int> dataset_keys;
     std::size_t prefix_operations = 0;
     std::array<unsigned,6> prefix_bps{2000,0,1000,6000,1000,0};
 };
@@ -24,5 +25,6 @@ struct ResearchWorkload {
     std::size_t point_hits = 0, point_misses = 0, peak_population = 0;
 };
 void validate_research_workload(const ResearchWorkloadSpec&);
+std::vector<int> load_research_keys(const std::string& path, std::size_t expected_count);
 ResearchWorkload generate_research_workload(const ResearchWorkloadSpec&);
 void write_research_workload_metadata(const std::string& directory, const ResearchWorkload&);

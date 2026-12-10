@@ -15,6 +15,27 @@ EXECUTABLE = sys.argv.pop()
 
 
 class ResearchPilotCliTests(unittest.TestCase):
+    def test_native_dataset_keys_and_rejections(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            keys = root / "sample.keys"
+            args = [EXECUTABLE, "--key-file", str(keys), "--initial-size", "4", "--operations", "32",
+                    "--reads-bps", "3000", "--ranges-bps", "3000", "--inserts-bps", "0",
+                    "--overwrites-bps", "4000", "--deletes-bps", "0", "--hit-bps", "5000",
+                    "--backend", "pgm", "--backend-comparison", "true", "--checked-replies", "true",
+                    "--profile", "full"]
+            keys.write_text("-2147483648\n-1000\n90000\n2147483647\n", encoding="ascii")
+            output = root / "checked"
+            subprocess.run([*args, "--output", str(output)], check=True, capture_output=True, text=True, timeout=10)
+            self.assertEqual(pilots.one_csv(output / "backend_comparison.csv")["ReplyMismatches"], "0")
+            self.assertEqual(pilots.one_csv(output / "performance_run.csv")["TraceGenerator"],
+                             "ResearchDatasetUniformKeysV1")
+            for contents in ("1\n2\n2\n4\n", "1\n3\n2\n4\n", "1\n2\n3\n2147483648\n", "1\n2\n3\n"):
+                keys.write_text(contents, encoding="ascii")
+                result = subprocess.run([*args, "--trace-only", "true"], capture_output=True, text=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Dataset key", result.stderr)
+
     def test_checked_backend_comparison(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
