@@ -31,7 +31,7 @@ std::vector<int> load_research_keys(const std::string& path, std::size_t expecte
 
 void validate_research_workload(const ResearchWorkloadSpec& s) {
     const std::array<unsigned,6> weights{s.point_read_bps,s.range_bps,s.new_insert_bps,s.overwrite_bps,s.delete_bps,s.failed_delete_bps};
-    if (!s.initial_population || s.initial_population > 65536 || !s.total_operations || s.total_operations > 1000000 ||
+    if (!s.initial_population || s.initial_population > 1048576 || !s.total_operations || s.total_operations > 1000000 ||
         (s.clients != 1 && s.clients != 4) || s.initial_population < s.clients ||
         !std::isfinite(s.offered_ops_per_second) || s.offered_ops_per_second <= 0 ||
         !s.value_bytes || s.value_bytes > 4096 || s.point_hit_bps > 10000 || s.range_selectivity_bps > 10000 ||

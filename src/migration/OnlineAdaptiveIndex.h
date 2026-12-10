@@ -119,8 +119,11 @@ public:
     OnlineAdaptiveIndex& operator=(const OnlineAdaptiveIndex&) = delete;
 
     void insert(int key, const std::string& value) override;
+    // Return this mutation's sequence while still under the existing write gate.
+    std::uint64_t insert_sequenced(int key, const std::string& value);
     std::optional<std::string> find(int key) const override;
     bool erase(int key) override;
+    std::optional<std::uint64_t> erase_sequenced(int key);
     std::vector<Entry> range(int lower, int upper) const override;
     std::size_t size() const override;
     ReadLease acquire_read() const;

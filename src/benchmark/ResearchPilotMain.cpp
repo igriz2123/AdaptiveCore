@@ -9,7 +9,7 @@
 int main(int argc,char* argv[]) {
     try {
         std::map<std::string,std::string> args;
-        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file"};
+        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability"};
         for(int i=1;i<argc;++i) {
             std::string key=argv[i];
             if(key=="--help") {std::cout<<"ResearchPilot: --output FRESH_DIRECTORY --initial-size N --operations N --clients 1|4 --rate R --reads-bps N --ranges-bps N --inserts-bps N --overwrites-bps N --deletes-bps N --failed-deletes-bps N --value-bytes N --seed N --profile latency|convergence|full|bare --sample-stride N --initial bplus|pgm --reversal snapshot|build|early-replay|late-replay|ready --cancel true|false\n";return 0;}
@@ -31,6 +31,13 @@ int main(int argc,char* argv[]) {
             throw std::invalid_argument("Invalid research key selection");
         s.hot_keys = key_selection == "hot";
         if (args.count("key-file")) s.dataset_keys = load_research_keys(get("key-file", ""), s.initial_population);
+        const auto clients = s.clients;
+        const bool scalability = boolean("scalability", false);
+        if (scalability) {
+            if (s.new_insert_bps || s.delete_bps || s.failed_delete_bps || s.prefix_operations || !s.dataset_keys.empty())
+                throw std::invalid_argument("Scalability traces use a fixed synthetic key set and overwrite-only mutations");
+            s.clients = 1; // Generate the same aggregate trace independently of worker count.
+        }
         const auto workload=generate_research_workload(s);
         if (boolean("trace-only", false)) {
             std::cout << workload.trace.fingerprint << '\n';
@@ -54,6 +61,7 @@ int main(int argc,char* argv[]) {
         PerformanceOptions o;o.run_id=get("run-id","research-pilot");o.source_label=get("source-label","unrecorded-working-tree");
         o.pressure_validation=boolean("pressure-validation",false);
         o.backend_comparison = boolean("backend-comparison", false);
+        o.scalability = scalability;
         o.checked_replies = boolean("checked-replies", false);
         o.followup_transitions = o.backend_comparison;
         o.initial=source;
@@ -68,7 +76,7 @@ int main(int argc,char* argv[]) {
         else if(profile=="full") {o.latency_sample_stride=number("sample-stride",1);}
         else if(profile=="bare") {o.latency_sampling=false;o.telemetry=false;o.resource_sampling=false;}
         else throw std::invalid_argument("Invalid measurement profile");
-        o.clients=s.clients;o.offered_operations_per_second=s.offered_ops_per_second;o.manual_start_id=number("start-id",65);
+        o.clients=clients;o.offered_operations_per_second=s.offered_ops_per_second;o.manual_start_id=number("start-id",65);
         o.telemetry_window=std::chrono::milliseconds(number("window-ms",1));o.spin_window=std::chrono::microseconds(number("spin-us",0));o.operation_csv=true;
         o.migration.maximum_pending_mutations=number("maximum-pending",4096);o.migration.migration_timeout=std::chrono::milliseconds(number("deadline-ms",30000));o.settle_timeout=std::chrono::milliseconds(number("settle-ms",5000));
         o.repetition=number("repetition",1);o.execution_order=number("execution-order",1);

@@ -167,6 +167,9 @@ bool OnlineAdaptiveIndex::queue_mutation(const Mutation& mutation) {
 }
 
 void OnlineAdaptiveIndex::insert(int key, const std::string& value) {
+    (void)insert_sequenced(key, value);
+}
+std::uint64_t OnlineAdaptiveIndex::insert_sequenced(int key, const std::string& value) {
     std::string prepared(value);
     if (options_.on_before_insert_gate) options_.on_before_insert_gate();
     std::lock_guard<std::mutex> gate(gate_);
@@ -203,12 +206,16 @@ void OnlineAdaptiveIndex::insert(int key, const std::string& value) {
         ++status_.captured_mutations;
         status_.maximum_backlog = std::max(status_.maximum_backlog, pending_.size());
     }
+    return sequence_;
 }
 bool OnlineAdaptiveIndex::erase(int key) {
+    return erase_sequenced(key).has_value();
+}
+std::optional<std::uint64_t> OnlineAdaptiveIndex::erase_sequenced(int key) {
     std::lock_guard<std::mutex> gate(gate_);
     require_healthy();
     const auto existing = canonical_.find(key);
-    if (existing == canonical_.end()) return false;
+    if (existing == canonical_.end()) return std::nullopt;
     if (sequence_ == std::numeric_limits<std::uint64_t>::max())
         throw std::overflow_error("Mutation sequence exhausted");
     preserve_snapshot_value(key);
@@ -231,7 +238,7 @@ bool OnlineAdaptiveIndex::erase(int key) {
         ++status_.captured_mutations;
         status_.maximum_backlog = std::max(status_.maximum_backlog, pending_.size());
     }
-    return true;
+    return sequence_;
 }
 
 bool OnlineAdaptiveIndex::start_migration(IndexChoice target) {

@@ -15,6 +15,49 @@ EXECUTABLE = sys.argv.pop()
 
 
 class ResearchPilotCliTests(unittest.TestCase):
+    def test_scalability_preserves_trace_and_checks_sequence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = [EXECUTABLE, "--scalability", "true", "--backend-comparison", "true",
+                    "--backend", "online", "--initial", "bplus", "--target", "pgm", "--start-id", "65",
+                    "--initial-size", "128", "--operations", "128", "--rate", "20000", "--profile", "full",
+                    "--reads-bps", "5000", "--inserts-bps", "0", "--overwrites-bps", "5000",
+                    "--deletes-bps", "0", "--key-selection", "hot"]
+            fingerprints = set()
+            for count in (1, 2, 4, 8):
+                path = Path(directory) / str(count)
+                subprocess.run([*args, "--clients", str(count), "--output", str(path)], timeout=10,
+                               check=True, capture_output=True, text=True)
+                run = pilots.one_csv(path / "performance_run.csv")
+                fingerprints.add(run["TraceFingerprint"])
+                self.assertEqual(run["ExpectedActiveMutationSequence"], "192")
+                self.assertEqual(run["FinalActiveMutationSequence"], "192")
+                self.assertEqual(pilots.one_csv(path / "backend_comparison.csv")["FinalActiveFamily"], "PGM")
+                with (path / "performance_operations.csv").open(newline="") as stream:
+                    operations = list(csv.DictReader(stream))
+                self.assertEqual([int(op["Client"]) for op in operations], [i % count for i in range(128)])
+                self.assertEqual(sorted(int(op["LogicalMutationSequence"]) for op in operations
+                                        if op["LogicalMutationSequence"]), list(range(129, 193)))
+            self.assertEqual(len(fingerprints), 1)
+
+    def test_fixed_official_concurrent_hot_overwrites(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = [EXECUTABLE, "--scalability", "true", "--backend-comparison", "true", "--backend", "official",
+                    "--initial", "official", "--initial-size", "16384", "--operations", "3072", "--clients", "8",
+                    "--rate", "128000", "--profile", "full", "--key-selection", "hot", "--seed", "10190",
+                    "--reads-bps", "1700", "--ranges-bps", "300", "--inserts-bps", "0", "--overwrites-bps", "8000",
+                    "--deletes-bps", "0", "--spin-us", "50"]
+            for repetition in range(3):
+                path = Path(directory) / str(repetition)
+                result = subprocess.run([*args, "--output", str(path)], timeout=12, capture_output=True, text=True)
+                if "OfficialDynamicPGM backend unavailable" in result.stderr:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(path.exists())
+                    return
+                self.assertEqual(result.returncode, 0, result.stderr)
+                record = pilots.one_csv(path / "performance_run.csv")
+                self.assertEqual(record["ExactFinalState"], "true")
+                self.assertEqual(record["ExactOnce"], "true")
+
     def test_native_dataset_keys_and_rejections(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

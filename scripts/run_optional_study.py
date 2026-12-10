@@ -1,7 +1,9 @@
 """Run a frozen list of cases serially and retain data, validation and provenance."""
 import argparse
+import ctypes
 import hashlib
 import json
+import math
 from pathlib import Path
 import platform
 import shutil
@@ -13,6 +15,37 @@ from run_performance_cases import read_result
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+class WindowsMemoryCounters(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_ulong), ("faults", ctypes.c_ulong)] + [
+        (name, ctypes.c_size_t) for name in ("peak_working_set", "working_set", "peak_paged", "paged",
+                                            "peak_nonpaged", "nonpaged", "pagefile", "peak_pagefile")]
+
+
+def monitored_run(command, stdout, budget):
+    limit = budget.get("peak_working_set_bytes")
+    if limit is None:
+        return subprocess.run(command, cwd=ROOT, stdout=stdout, stderr=subprocess.STDOUT,
+                              timeout=budget["job_timeout_seconds"]).returncode
+    require(platform.system() == "Windows", "Live memory monitoring requires Windows")
+    function = ctypes.WinDLL("psapi", use_last_error=True).GetProcessMemoryInfo
+    function.argtypes = [ctypes.c_void_p, ctypes.POINTER(WindowsMemoryCounters), ctypes.c_ulong]
+    function.restype = ctypes.c_int
+    started = time.monotonic()
+    with subprocess.Popen(command, cwd=ROOT, stdout=stdout, stderr=subprocess.STDOUT) as child:
+        while child.poll() is None:
+            data = WindowsMemoryCounters()
+            data.size = ctypes.sizeof(data)
+            if function(int(child._handle), ctypes.byref(data), data.size) and data.peak_working_set > limit:
+                child.kill()
+                child.wait()
+                raise ValueError("live peak working-set guard")
+            if time.monotonic() - started >= budget["job_timeout_seconds"]:
+                child.kill()
+                child.wait()
+                raise subprocess.TimeoutExpired(command, budget["job_timeout_seconds"])
+            time.sleep(.05)
+        return child.returncode
 
 
 def require(condition, message):
@@ -59,6 +92,9 @@ def timed(path, case):
     require([int(op["OperationId"]) for op in ops] == list(range(1, count + 1))
             and [int(op["ScheduledNs"]) for op in ops] == schedule
             and all(op["Executions"] == "1" for op in ops), "Trace arrivals or executions differ")
+    if options.get("scalability") == "true":
+        workers = int(options["clients"])
+        require(all(int(op["Client"]) == i % workers for i, op in enumerate(ops)), "Worker mapping differs")
     migrations = rows(path / "performance_migrations.csv")
     transitions = rows(path / "followup_transitions.csv")
     require(len(transitions) == len(migrations), "Migration and transition ledgers differ")
@@ -66,9 +102,11 @@ def timed(path, case):
             run["ExpectedActiveMutationSequence"] == run["FinalActiveMutationSequence"],
             "Foreground mutation sequence differs")
     sequences = [int(op["LogicalMutationSequence"]) for op in ops if op["LogicalMutationSequence"]]
+    scalability = options.get("scalability") == "true"
     if run["ExpectedActiveMutationSequence"]:
         first = int(run["InitialEntries"]) + 1
-        require(sequences == list(range(first, int(run["ExpectedActiveMutationSequence"]) + 1)),
+        require((sorted(sequences) if scalability else sequences) ==
+                list(range(first, int(run["ExpectedActiveMutationSequence"]) + 1)),
                 "Mutation sequences are discontinuous")
     for migration, transition in zip(migrations, transitions):
         require(migration["State"] == transition["State"] and migration["State"] in ("Completed", "Cancelled"),
@@ -96,14 +134,15 @@ def timed(path, case):
             expected_family = case["target"]
         require(proof["CheckedReplies"] == options["checked-replies"] and proof["ReplyMismatches"] == "0"
                 and proof["FinalActiveFamily"] == expected_family and not decisions
-                and run["SequentialOracleEqualDiagnostic"] == "true", "Backend comparison oracle or authority differs")
+                and (scalability or run["SequentialOracleEqualDiagnostic"] == "true"),
+                "Backend comparison oracle or authority differs")
         require(all(op["OperationKind"] in ("point", "range", "insert", "overwrite", "delete", "missing_delete")
                     for op in ops), "Invalid operation classification")
         if migrations:
             require(run["ManualStartOperationId"] == str(options["start-id"])
-                    and int(migrations[0]["SnapshotSequence"]) ==
-                    int(run["InitialEntries"]) + sum(bool(op["LogicalMutationSequence"])
-                                                      for op in ops[:int(options["start-id"]) - 1]),
+                    and (scalability or int(migrations[0]["SnapshotSequence"]) ==
+                         int(run["InitialEntries"]) + sum(bool(op["LogicalMutationSequence"])
+                                                            for op in ops[:int(options["start-id"]) - 1])),
                     "Explicit migration did not start at the matched trace boundary")
     reversal = next((row for row in decisions if row["Action"] == "2"
                      or "disabled by ablation" in row["Reason"]), None)
@@ -128,6 +167,7 @@ def timed(path, case):
         "first_terminal": first_transition.get("State"),
         "transitions": len(transitions),
         "first_edge": [first_transition.get(key) for key in ("TransitionSource", "TransitionTarget")],
+        **({"peak_working_set_bytes": int(run["PeakWorkingSetBytes"])} if scalability else {}),
     }
 
 
@@ -203,11 +243,11 @@ def execute(spec, manifest, build, output):
             before = time.monotonic()
             try:
                 with (work / (case["id"] + ".log")).open("x", encoding="utf-8") as log:
-                    child = subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
-                                           timeout=budget["job_timeout_seconds"])
-                receipt["exit"] = child.returncode
-                require(not child.returncode, "Child process returned failure")
+                    receipt["exit"] = monitored_run(command, log, budget)
+                require(not receipt["exit"], "Child process returned failure")
                 data = (checked if case["tier"] == "checked" and not frozen else timed)(path, case)
+                require(data.get("peak_working_set_bytes", 0) <= budget.get("peak_working_set_bytes", math.inf),
+                        "recorded peak working-set guard")
                 key = (case["cell"], case["seed"])
                 require(fingerprints.setdefault(key, data["fingerprint"]) == data["fingerprint"],
                         "Workload fingerprints differ across paired arms or tiers")

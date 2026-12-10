@@ -27,6 +27,7 @@ struct PerformanceOptions {
     bool followup_transitions = false;
     bool pressure_validation = false;
     bool checked_replies = false, backend_comparison = false;
+    bool scalability = false;
     // Default preserves full timing. Reduced profile omits unsampled start clocks;
     // exact completion/mutation/replay windows remain, admission windows unavailable.
     std::size_t latency_sample_stride = 1;
@@ -45,6 +46,7 @@ struct PerformanceOperation {
     bool delete_succeeded = false;
     bool latency_sampled = true;
     std::uint64_t logical_mutation_sequence=0, captured_migration_ordinal=0;
+    std::uint64_t fixed_mutation_order=0;
     // Classification is assigned by post-run ordered journal replay.
     bool new_key_insert = false, overwrite = false, successful_delete = false, failed_delete = false, reinsert = false;
 };

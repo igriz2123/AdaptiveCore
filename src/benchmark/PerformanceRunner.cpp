@@ -13,10 +13,35 @@
 #include <limits>
 #include <mutex>
 #include <set>
+#include <shared_mutex>
 #include <stdexcept>
 #include <thread>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 namespace {
+#ifdef _WIN32
+// Use the native reader/writer lock rather than the MinGW pthread wrapper.
+class FixedAccess {
+public:
+    FixedAccess() = default;
+    FixedAccess(const FixedAccess&) = delete;
+    FixedAccess& operator=(const FixedAccess&) = delete;
+    void lock() { AcquireSRWLockExclusive(&lock_); }
+    void unlock() { ReleaseSRWLockExclusive(&lock_); }
+    void lock_shared() { AcquireSRWLockShared(&lock_); }
+    void unlock_shared() { ReleaseSRWLockShared(&lock_); }
+private:
+    SRWLOCK lock_ = SRWLOCK_INIT;
+};
+#else
+using FixedAccess = std::shared_mutex;
+#endif
 using Clock = std::chrono::steady_clock;
 std::int64_t since(Clock::time_point origin) {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - origin).count();
@@ -68,6 +93,10 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     if (options.checked_replies && (!options.backend_comparison || options.clients != 1 ||
         trace.expected.size() != trace.operations.size()))
         throw std::invalid_argument("Checked backend comparison requires one client and prepared replies");
+    if (options.scalability && (!options.backend_comparison || options.arrival != ArrivalMode::Scheduled ||
+        options.backend == PerformanceBackend::Historical || options.control != PerformanceControl::Manual ||
+        (options.backend == PerformanceBackend::PGM && options.clients != 1)))
+        throw std::invalid_argument("Scalability mode requires scheduled explicit arms; fixed educational PGM uses one client");
     if ((options.backend != PerformanceBackend::BPlusTree && options.backend != PerformanceBackend::PGM && options.backend != PerformanceBackend::Historical && options.backend != PerformanceBackend::Online && options.backend != PerformanceBackend::OfficialDynamicPGM) ||
         (options.arrival != ArrivalMode::Direct && options.arrival != ArrivalMode::Unlimited && options.arrival != ArrivalMode::Scheduled) ||
         (options.control != PerformanceControl::Manual && options.control != PerformanceControl::Controller && options.control != PerformanceControl::ControllerNoCancellation) ||
@@ -78,7 +107,8 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         throw std::invalid_argument("Pressure validation requires manual mode and online telemetry");
     if (!options.latency_sample_stride || (options.completion_only_timing && !options.latency_sampling) ||
         options.run_id.empty() || trace.initial_entries.empty() || trace.operations.empty() ||
-        (options.clients != 1 && options.clients != 4) || (options.arrival == ArrivalMode::Direct && options.clients != 1) ||
+        (options.clients != 1 && options.clients != 4 && (!options.scalability || (options.clients != 2 && options.clients != 8))) ||
+        (options.arrival == ArrivalMode::Direct && options.clients != 1) ||
         (options.arrival == ArrivalMode::Scheduled && !options.latency_sampling) ||
         (options.telemetry && !options.latency_sampling) || options.telemetry_window.count() <= 0 || options.settle_timeout.count() <= 0 ||
         (options.initial != IndexChoice::BPlusTree && options.initial != IndexChoice::PGM && options.initial != IndexChoice::OfficialDynamicPGM) ||
@@ -105,6 +135,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     std::atomic<bool> stop{false};
     std::exception_ptr error;
     std::mutex error_mutex, event_mutex, backend_mutex, writer_mutex, start_mutex;
+    FixedAccess fixed_access;
     std::condition_variable start_changed;
     bool go = false;
     std::atomic<bool> observer_stop{false};
@@ -224,15 +255,22 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         }
         const auto& request = trace.operations[position].request;
         record.operation = request.operation;
-        if (online && options.control == PerformanceControl::Manual && record.id == options.manual_start_id) {
+        if (online && !options.scalability && options.control == PerformanceControl::Manual && record.id == options.manual_start_id) {
             archive();
             if (!online->start_migration(options.target)) throw std::runtime_error("Manual target rejected");
         }
         const auto invoke = [&](Index& index) {
             switch (request.operation) {
-            case OperationType::Insert: index.insert(request.key, request.value); break;
+            case OperationType::Insert:
+                if (online && options.scalability)
+                    record.logical_mutation_sequence = online->insert_sequenced(request.key, request.value);
+                else index.insert(request.key, request.value);
+                break;
             case OperationType::Delete:
-                record.delete_succeeded = index.erase(request.key);
+                if (online && options.scalability) {
+                    record.logical_mutation_sequence = online->erase_sequenced(request.key).value_or(0);
+                    record.delete_succeeded = record.logical_mutation_sequence != 0;
+                } else record.delete_succeeded = index.erase(request.key);
                 if (options.checked_replies) result.reply_mismatches += record.delete_succeeded != trace.expected[position].deleted;
                 break;
             case OperationType::PointLookup: {
@@ -249,10 +287,15 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
             }
             if (write(request.operation)) {
                 if (options.latency_sampling) record.mutation_ns = since(origin);
-                result.mutation_order[journal_size++] = position;
+                if (!options.scalability) result.mutation_order[journal_size++] = position;
+                else if (!online) record.fixed_mutation_order = ++journal_size;
             }
         };
-        if (online) {
+        if (options.scalability) {
+            if (online) invoke(*online);
+            else if (write(request.operation)) { std::unique_lock<FixedAccess> lock(fixed_access); invoke(*native); }
+            else { std::shared_lock<FixedAccess> lock(fixed_access); invoke(*native); }
+        } else if (online) {
             if (write(request.operation)) { std::lock_guard<std::mutex> lock(writer_mutex); invoke(*online); }
             else invoke(*online);
         } else { std::lock_guard<std::mutex> lock(backend_mutex); invoke(*native); }
@@ -323,6 +366,9 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
                 record.scheduled_ns = scheduled_arrival_ns(position, options.offered_operations_per_second);
                 scheduler.wait_until(origin + std::chrono::nanoseconds(record.scheduled_ns), &stop);
                 if (stop.load()) break;
+                if (online && options.scalability && position + 1 == options.manual_start_id &&
+                    !online->start_migration(options.target))
+                    throw std::runtime_error("Scheduled migration trigger rejected");
                 auto& lane = *lanes[position % options.clients];
                 { std::lock_guard<std::mutex> lock(lane.mutex);
                   record.dispatch_ns = since(origin); lane.slots[lane.tail++] = position; }
@@ -353,7 +399,25 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     join_observer(); result.settlement_ns = since(settle_started);
     const auto validation_started = Clock::now();
     if (!error) {
-        result.mutation_order.resize(journal_size); result.replay_events.resize(replay_size.load());
+        if (options.scalability) {
+            result.mutation_order.clear();
+            for (std::size_t position = 0; position < result.samples.size(); ++position) {
+                auto& record = result.samples[position];
+                if (record.logical_mutation_sequence || record.fixed_mutation_order)
+                    result.mutation_order.push_back(position);
+                else if (online && record.operation == OperationType::Delete) {
+                    record.failed_delete = true;
+                    ++result.failed_deletes;
+                }
+            }
+            const auto order = [&](std::size_t position) {
+                const auto& record = result.samples[position];
+                return online ? record.logical_mutation_sequence : record.fixed_mutation_order;
+            };
+            std::sort(result.mutation_order.begin(), result.mutation_order.end(),
+                      [&](std::size_t a, std::size_t b) { return order(a) < order(b); });
+        } else result.mutation_order.resize(journal_size);
+        result.replay_events.resize(replay_size.load());
         // Only this post-run validation touches a harness reference map/set.
         std::map<int, std::string> reference(trace.initial_entries.begin(), trace.initial_entries.end());
         std::set<int> deleted;
@@ -372,7 +436,9 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
                 else { record.failed_delete = true; ++result.failed_deletes; }
             }
             if(online&&(record.new_key_insert||record.overwrite||record.successful_delete)) {
-                record.logical_mutation_sequence=++inferred_sequence;
+                ++inferred_sequence;
+                if (options.scalability) result.journal_result_mismatches += record.logical_mutation_sequence != inferred_sequence;
+                else record.logical_mutation_sequence = inferred_sequence;
                 for(const auto& migration:result.migrations)
                     if(record.logical_mutation_sequence>migration.status.snapshot_sequence&&record.logical_mutation_sequence<=migration.status.source_sequence)
                         record.captured_migration_ordinal=migration.generation;
