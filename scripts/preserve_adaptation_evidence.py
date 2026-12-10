@@ -37,7 +37,7 @@ def verify_historical(workspace_manifest, backups, output):
     require(not issues, "Historical verification found a mismatch")
 
 
-def package(root, destination):
+def package(root, destination, extras=(), builds=None):
     require(root.is_relative_to(ROOT) and not destination.is_relative_to(ROOT) and not destination.exists(),
             "Use an isolated study source and a fresh external destination")
     files = {}
@@ -54,16 +54,20 @@ def package(root, destination):
             for path in area.rglob("*"):
                 if path.is_file():
                     files[path.relative_to(ROOT).as_posix()] = path
-    for area in ("binary_release_off", "binary_debug_off", "three_release_on", "three_release_off",
-                 "three_debug_on", "three_debug_off"):
+    default_builds = ("binary_release_off", "binary_debug_off", "three_release_on", "three_release_off",
+                      "three_debug_on", "three_debug_off")
+    for area in default_builds if builds is None else builds:
         names = ["CMakeCache.txt", "ctest.log"]
         if area in ("binary_release_off", "three_release_on"):
             names.append("AdaptiveCoreResearchPilot.exe")
+        if builds is not None:
+            names += ["dashboard_ctest.log", "dashboard_recheck.log", "dashboard_final_ctest.log", "AdaptiveCoreDemo.exe",
+                      "AdaptiveCoreResearchPilot.exe"]
         for name in names:
             path = root / area / name
             if path.is_file():
                 files[path.relative_to(ROOT).as_posix()] = path
-    for path in ("configs/binary_cost_calibration.txt", "configs/binary_adaptation_study.json",
+    default_extras = ("configs/binary_cost_calibration.txt", "configs/binary_adaptation_study.json",
                  "configs/three_cost_calibration.txt", "configs/three_adaptation_study.json",
                  "docs/COST_AWARE_MIGRATION_CONTROLLER.md", "docs/COST_AWARE_MIGRATION_RESULTS.md",
                  "docs/THREE_BACKEND_ADAPTATION.md", "docs/THREE_BACKEND_ADAPTATION_RESULTS.md",
@@ -74,8 +78,11 @@ def package(root, destination):
                  "scripts/run_matched_followup.py", "scripts/run_performance_cases.py",
                  "scripts/preserve_adaptation_evidence.py",
                  "build/real_scalability_20261209/datasets/usgs.keys",
-                 "build/real_scalability_20261209/datasets/characterization.json"):
-        files[path] = ROOT / path
+                 "build/real_scalability_20261209/datasets/characterization.json")
+    for extra in default_extras if not extras else extras:
+        path = (ROOT / extra).resolve()
+        require(path.is_relative_to(ROOT) and path.is_file(), f"Missing or out-of-scope evidence: {extra}")
+        files[path.relative_to(ROOT).as_posix()] = path
     total = sum(path.stat().st_size for path in files.values())
     free = shutil.disk_usage(destination.parent).free
     require(free >= total + 64 * 2**20, "Insufficient free space for local evidence copy")
@@ -105,12 +112,14 @@ if __name__ == "__main__":
     copy = modes.add_parser("copy")
     copy.add_argument("root", type=Path)
     copy.add_argument("destination", type=Path)
+    copy.add_argument("--include", action="append", default=[])
+    copy.add_argument("--build", action="append")
     historical = modes.add_parser("verify-historical")
     historical.add_argument("workspace_manifest", type=Path)
     historical.add_argument("output", type=Path)
     historical.add_argument("backups", type=Path, nargs="+")
     a = p.parse_args()
     if a.mode == "copy":
-        package(a.root.resolve(), a.destination.resolve())
+        package(a.root.resolve(), a.destination.resolve(), a.include, a.build)
     else:
         verify_historical(a.workspace_manifest, a.backups, a.output)

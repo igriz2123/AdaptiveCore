@@ -1,0 +1,51 @@
+:root { color-scheme: light; font: 16px/1.5 "Segoe UI", system-ui, sans-serif; background: #edf2f2; color: #192d36; --line: #ccd9dc; --teal: #08685e; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+header { background: #122a33; color: white; padding: 22px max(24px, calc((100% - 1310px)/2)); display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
+header h1 { font-size: clamp(1.6rem, 4vw, 2.15rem); line-height: 1.1; letter-spacing: -.035em; }
+header p { color: #c9dbde; margin-top: 6px; }
+h1, h2, p { margin: 0; }
+h2 { font-size: 1.1rem; letter-spacing: -.015em; margin-bottom: 14px; }
+nav, .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+button, select, input { font: inherit; color: inherit; }
+button { background: #fff; border: 1px solid #a9c2c4; border-radius: 7px; padding: 7px 12px; cursor: pointer; }
+button:disabled { cursor: default; color: #59676e; background: #edf1f2; border-color: #d5e0e2; }
+nav button { color: #192d36; }
+button.primary, nav button[aria-pressed="true"] { background: var(--teal); color: white; border-color: var(--teal); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #0073b1; outline-offset: 2px; }
+main { max-width: 1360px; margin: auto; padding: 22px 24px 36px; }
+.summary, .workspace, .content, .metrics, .pair { display: grid; gap: 12px; }
+.summary { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 14px; }
+.summary>div, .panel { background: white; border: 1px solid var(--line); border-radius: 11px; }
+.summary>div { padding: 14px 18px; min-height: 80px; }
+.summary span, .muted, .panel-head span, .metrics span { color: #455d66; font-size: .87rem; }
+.summary strong { display: block; font-size: clamp(.98rem, 2.3vw, 1.33rem); overflow-wrap: anywhere; }
+.workspace { grid-template-columns: minmax(286px, .34fr) minmax(0, 1fr); align-items: start; }
+.panel { padding: 17px; }
+.content { gap: 14px; }
+.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
+label { display: block; font-size: .85rem; font-weight: 600; margin-bottom: 10px; }
+input, select { width: 100%; display: block; border: 1px solid #b7c9cc; border-radius: 6px; padding: 6px 7px; margin-top: 4px; background: #fafcfc; }
+.actions { margin-top: 8px; }
+#error { color: #9a2922; margin-top: 8px; max-width: 40ch; }
+.stages { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; padding: 0; margin: 0 0 12px; }
+.stages li { display: grid; min-height: 46px; align-content: center; padding: 8px; border: 1px solid var(--line); border-radius: 7px; font-size: .82rem; background: #f5f8f8; }
+.stages li[data-seen="true"] { background: #e0f4ee; color: #084c42; border-color: #81b8ae; }
+.stages li:last-child[data-seen="true"] { background: #fff1d9; border-color: #d7a255; color: #613f09; }
+.panel-head { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+.metrics { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.metrics>div { border-top: 1px solid var(--line); padding: 6px 2px 2px; }
+.metrics strong { display: block; font-variant-numeric: tabular-nums; font-size: .95rem; }
+canvas { display: block; width: 100%; height: 105px; background: #f6fafa; border-radius: 6px; margin-top: 12px; }
+#log { margin: 0; padding-left: 22px; max-height: 155px; overflow: auto; font-size: .83rem; }
+#verdict { margin-bottom: 5px; }
+#history label { max-width: 600px; }
+#history p { margin: 8px 0; }
+.table-wrap { overflow: auto; max-height: 590px; border: 1px solid var(--line); }
+table { border-collapse: collapse; width: 100%; font-size: .84rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { position: sticky; top: 0; background: #e1eded; }
+tbody tr:nth-child(2n) { background: #f5f9f9; }
+@media (max-width: 900px) { .workspace { grid-template-columns: 1fr; } .summary { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 525px) { main { padding: 12px; } .stages, .metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } }

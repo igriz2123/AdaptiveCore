@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AdaptiveCore | Research demonstration</title>
+  <link rel="stylesheet" href="/ui.css">
+  <script src="/ui.js" defer></script>
+</head>
+<body>
+  <header>
+    <div><h1>AdaptiveCore</h1><p>Online migration between classical and learned indexes</p></div>
+    <nav aria-label="Views"><button id="liveTab" aria-pressed="true">Demonstration</button><button id="historyTab" aria-pressed="false">Research results</button></nav>
+  </header>
+  <main>
+    <section id="live">
+      <div class="summary" aria-label="Run status">
+        <div><span>Authoritative index</span><strong id="active">Unavailable</strong></div>
+        <div><span>Candidate index</span><strong id="candidate">—</strong></div>
+        <div><span>Migration stage</span><strong id="stage">Idle</strong></div>
+        <div><span>Run status</span><strong id="runStatus" role="status">Ready</strong></div>
+      </div>
+      <div class="workspace">
+        <aside class="panel">
+          <h2>Run configuration</h2>
+          <form id="controls">
+            <label>Demonstration preset<select id="preset"></select></label>
+            <div class="pair">
+              <label>Initial backend<select name="initial"></select></label>
+              <label>Manual target<select name="target"></select></label>
+            </div>
+            <label>Controller<select name="controller"><option value="manual">Manual</option><option value="legacy">Legacy</option><option value="cost">Cost-aware binary</option><option value="cost-three">Cost-aware three-backend</option><option value="drift">Drift-aware cost</option></select></label>
+            <div class="pair">
+              <label>Initial entries<input required type="number" name="size" min="256" max="4096"></label>
+              <label>Clients<select name="clients"><option>1</option><option>4</option></select></label>
+              <label>Writes (%)<input required type="number" name="writes" min="0" max="100"></label>
+              <label>Ranges (%)<input required type="number" name="ranges" min="0" max="100"></label>
+            </div>
+            <label>Trigger<select name="mode"><option value="manual">Manual controls</option><option value="migrate">Scripted migration</option><option value="cancel">Scripted reversal and cancellation</option></select></label>
+            <p id="scope" class="muted"></p>
+            <div class="actions"><button class="primary" id="start">Start run</button><button type="button" id="stop" disabled>Stop</button></div>
+          </form>
+          <div class="actions">
+            <button data-action="migrate" disabled>Migrate</button><button data-action="reverse" disabled>Reverse workload</button><button data-action="cancel" disabled>Cancel migration</button>
+          </div>
+          <p id="error" role="alert"></p>
+        </aside>
+        <div class="content">
+          <section class="panel">
+            <h2>Migration lifecycle</h2>
+            <ol class="stages" id="lifecycle"></ol>
+            <p id="migrationNote" class="muted">Lifecycle marks appear as the C++ process reports them.</p>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><h2>Foreground and process metrics</h2><span id="metricSource">Live samples</span></div>
+            <div class="metrics" id="metrics"></div>
+            <canvas id="chart" width="740" height="125" role="img" aria-label="Recent measured operations per second"></canvas>
+          </section>
+          <section class="panel">
+            <h2>Execution log</h2><p class="muted" id="verdict"></p>
+            <ol id="log" aria-label="Recent execution events"></ol>
+          </section>
+        </div>
+      </div>
+    </section>
+    <section class="panel" id="history" hidden>
+      <h2>Saved research evidence</h2>
+      <label>Study<select id="study"></select></label>
+      <p id="historySource"></p><p id="caveat" class="muted"></p>
+      <label>Filter table<input id="filter" type="search" placeholder="Metric, configuration or comparison"></label>
+      <p class="muted" id="coverage"></p>
+      <div class="table-wrap" tabindex="0"><table><thead id="columns"></thead><tbody id="rows"></tbody></table></div>
+    </section>
+  </main>
+</body>
+</html>

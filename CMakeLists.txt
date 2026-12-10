@@ -115,6 +115,8 @@ add_library(AdaptiveCoreResearch STATIC src/benchmark/ResearchWorkload.cpp src/b
 target_link_libraries(AdaptiveCoreResearch PUBLIC AdaptiveCorePerformance)
 add_executable(AdaptiveCoreResearchPilot src/benchmark/ResearchPilotMain.cpp)
 target_link_libraries(AdaptiveCoreResearchPilot PRIVATE AdaptiveCoreResearch)
+add_executable(AdaptiveCoreDemo src/benchmark/AdaptiveCoreDemoMain.cpp)
+target_link_libraries(AdaptiveCoreDemo PRIVATE AdaptiveCoreResearch)
 add_executable(ResearchPilotTests tests/ResearchPilotTests.cpp)
 target_link_libraries(ResearchPilotTests PRIVATE AdaptiveCoreResearch)
 add_test(NAME ResearchPilotTests COMMAND ResearchPilotTests)
@@ -122,6 +124,10 @@ add_test(NAME ResearchPilotCliTests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/ResearchPilotCliTests.py $<TARGET_FILE:AdaptiveCoreResearchPilot>)
 add_test(NAME ResearchTelemetryTests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/ResearchTelemetryTests.py)
+add_test(NAME AdaptiveCoreDashboardTests COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/AdaptiveCoreDashboardTests.py
+    $<TARGET_FILE:AdaptiveCoreDemo> $<TARGET_FILE:AdaptiveCoreResearchPilot>)
+set_tests_properties(AdaptiveCoreDashboardTests PROPERTIES TIMEOUT 60)
 
 add_executable(IndexContractTests
     tests/IndexContractTests.cpp
