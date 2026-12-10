@@ -17,6 +17,11 @@ OnlineMigrationController::OnlineMigrationController(OnlineAdaptiveIndex& index,
     : index_(index), options_(std::move(options)), analyzer_(options_.window_size) {
     if (options_.persistence_windows == 0)
         throw std::invalid_argument("Preference persistence must be at least one window");
+    if (options_.drift) {
+        if (!options_.cost || options_.drift->minimum_operations > options_.window_size)
+            throw std::invalid_argument("Drift control requires cost estimates and a sufficient window");
+        drift_.emplace(*options_.drift);
+    }
 }
 
 OnlineFamilyRecommendation OnlineMigrationController::recommend(const WorkloadSnapshot& workload) {
@@ -34,10 +39,19 @@ OnlineFamilyRecommendation OnlineMigrationController::recommend(const WorkloadSn
 }
 
 void OnlineMigrationController::observe(OperationType operation) {
+    observe_request(operation, std::nullopt);
+}
+
+void OnlineMigrationController::observe(OperationType operation, int key) {
+    observe_request(operation, key);
+}
+
+void OnlineMigrationController::observe_request(OperationType operation, const std::optional<int>& key) {
     std::lock_guard<std::mutex> lock(mutex_);
     ++operations_;
     // Counts only: no per-key map allocation or per-request event logging.
-    analyzer_.record(operation);
+    if (drift_ && key) analyzer_.record(operation, *key);
+    else analyzer_.record(operation);
     if (!analyzer_.window_complete()) return;
     const auto workload = analyzer_.snapshot();
     analyzer_.reset_window();
@@ -81,6 +95,12 @@ void OnlineMigrationController::decide(const WorkloadSnapshot& workload) {
     event.cutover_committed = status.cutover_committed;
     event.workload = workload;
     event.recommendation = recommendation;
+    if (drift_) {
+        const auto before = std::chrono::steady_clock::now();
+        event.drift = drift_->observe(workload);
+        event.drift_compute_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - before).count();
+    }
     events_.push_back(std::move(event)); // Reserve history before issuing a command.
     auto& decision = events_.back();
 
@@ -195,6 +215,12 @@ void OnlineMigrationController::decide_cost(OnlineControllerDecision& event, con
         return;
     }
     const MigrationCostScore* best = nullptr;
+    if (event.drift && (!event.drift->ready || event.drift->pending || event.drift->confirmed)) {
+        cost_previous_.reset();
+        cost_persistence_ = 0;
+        event.reason = !event.drift->ready ? "drift baseline warming" : "drift transition; restart preference persistence";
+        return;
+    }
     for (const auto& score : event.scores) {
         if (!score.eligible) continue;
         if (!best || *score.net_ns > *best->net_ns) best = &score;

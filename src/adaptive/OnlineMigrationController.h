@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WorkloadAnalyzer.h"
+#include "WorkloadDrift.h"
 #include "MigrationCostPolicy.h"
 #include "../migration/OnlineAdaptiveIndex.h"
 
@@ -27,6 +28,7 @@ struct OnlineControllerOptions {
     // Core backlog/deadline/failure safeguards are independent and unchanged.
     bool workload_reversal_cancellation = true;
     std::optional<MigrationCostOptions> cost;
+    std::optional<WorkloadDriftOptions> drift;
 };
 
 struct OnlineControllerDecision {
@@ -45,6 +47,8 @@ struct OnlineControllerDecision {
     std::optional<std::size_t> estimated_horizon, observed_entries;
     std::optional<double> resource_budget_bytes, observed_migration_ns;
     std::int64_t observed_ns = 0;
+    std::optional<WorkloadDriftSignal> drift;
+    std::optional<std::int64_t> drift_compute_ns;
 };
 
 // Optional control-plane companion, not an Index or a migration implementation.
@@ -55,6 +59,7 @@ public:
     explicit OnlineMigrationController(OnlineAdaptiveIndex& index,
                                        OnlineControllerOptions options = {});
     void observe(OperationType operation);
+    void observe(OperationType operation, int key);
     WorkloadSnapshot current_window() const;
     std::vector<OnlineControllerDecision> decision_events() const;
 
@@ -64,12 +69,14 @@ public:
 
 private:
     void decide(const WorkloadSnapshot& workload);
+    void observe_request(OperationType operation, const std::optional<int>& key);
     void decide_cost(OnlineControllerDecision&, const OnlineMigrationStatus&);
 
     OnlineAdaptiveIndex& index_;
     OnlineControllerOptions options_;
     mutable std::mutex mutex_;
     WorkloadAnalyzer analyzer_; // Never exposed or accessed without mutex_.
+    std::optional<WorkloadDriftDetector> drift_;
     std::size_t operations_ = 0;
     std::size_t windows_ = 0;
     OnlineFamilyRecommendation previous_ = OnlineFamilyRecommendation::Hold;

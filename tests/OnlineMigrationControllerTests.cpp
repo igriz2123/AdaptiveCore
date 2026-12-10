@@ -232,6 +232,58 @@ void test_three_backend_eligibility() {
     }
 }
 
+WorkloadSnapshot detection_window(std::size_t writes, bool repeated = false) {
+    WorkloadAnalyzer analyzer(64);
+    for (std::size_t i = 0; i < 64; ++i)
+        analyzer.record(i < writes ? OperationType::Insert : OperationType::PointLookup,
+                        repeated ? 1 : static_cast<int>(i));
+    return analyzer.snapshot();
+}
+
+void test_workload_drift() {
+    WorkloadDriftDetector detector;
+    CHECK(!detector.observe({}).ready);
+    const auto stable = detection_window(0);
+    CHECK(!detector.observe(stable).ready);
+    CHECK(!detector.observe(stable).ready);
+    CHECK(detector.observe(stable).ready);
+    for (int i = 0; i < 8; ++i) CHECK(!detector.observe(detection_window(i * 2)).confirmed);
+    const auto changed = detection_window(64);
+    CHECK(detector.observe(changed).pending);
+    CHECK(detector.observe(changed).confirmed);
+    CHECK(!detector.observe(changed).confirmed);
+    CHECK(detector.observe(stable).pending);
+    CHECK(detector.observe(stable).regime == 2);
+    const auto spike = detection_window(28);
+    CHECK(detector.observe(spike).pending);
+    CHECK(!detector.observe(stable).pending);
+    for (unsigned n = 8; n < 32; n += 8) CHECK(!detector.observe(detection_window(n)).confirmed);
+    CHECK(detector.observe(detection_window(32)).confirmed);
+    const auto concentrated = detection_window(32, true);
+    CHECK(detector.observe(concentrated).skew_distance > .4);
+    CHECK(detector.observe(concentrated).confirmed);
+}
+
+void test_drift_controller() {
+    OnlineAdaptiveIndex index;
+    populate(index);
+    auto options = three_costs(IndexChoice::OfficialDynamicPGM);
+    options.window_size = 64;
+    options.drift.emplace();
+    options.cost->minimum_window_operations = 64;
+    OnlineMigrationController controller(index, options);
+    for (int i = 0; i < 128; ++i) controller.observe(OperationType::PointLookup, i % 8);
+    auto decision = controller.decision_events().back();
+    CHECK(!decision.drift->ready && decision.action == OnlineMigrationAction::NoAction);
+    for (int i = 0; i < 64; ++i) controller.observe(OperationType::PointLookup, i % 8);
+    decision = controller.decision_events().back();
+    CHECK(decision.drift->ready);
+    if (migration_backend_available(IndexChoice::OfficialDynamicPGM)) {
+        CHECK(decision.selected == IndexChoice::OfficialDynamicPGM);
+        complete(index, IndexChoice::OfficialDynamicPGM);
+    } else CHECK(!decision.selected && !decision.scores.back().eligible);
+}
+
 void test_stable_read_workload() {
     OnlineAdaptiveIndex index;
     populate(index);
@@ -558,6 +610,8 @@ void test_concurrent_observations() {
 }
 
 int main() {
+    test_workload_drift();
+    test_drift_controller();
     test_cost_model();
     test_cost_lifecycle();
     if (migration_backend_available(IndexChoice::OfficialDynamicPGM)) test_cost_lifecycle(IndexChoice::OfficialDynamicPGM);

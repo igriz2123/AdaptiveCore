@@ -10,6 +10,52 @@
 #include <stdexcept>
 
 namespace {
+void detect_trace(const WorkloadTrace& trace, WorkloadDriftOptions options, std::size_t window) {
+    WorkloadDriftDetector detector(options);
+    WorkloadAnalyzer analyzer(window), counts(window);
+    OnlineFamilyRecommendation baseline = OnlineFamilyRecommendation::Hold;
+    OnlineFamilyRecommendation previous = baseline;
+    std::size_t persistence = 0;
+    std::int64_t fixed_ns = 0, drift_ns = 0;
+    const auto now = [] { return std::chrono::steady_clock::now(); };
+    const auto ns = [](auto since) {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - since).count();
+    };
+    std::cout << "Operation,FixedAlarm,DriftAlarm,Ready,Distance,FixedNs,DriftNs\n" << std::boolalpha;
+    for (const auto& op : trace.operations) {
+        auto started = now();
+        counts.record(op.request.operation);
+        const bool complete = counts.window_complete();
+        bool fixed_alarm = false;
+        if (complete) {
+            const auto preference = OnlineMigrationController::recommend(counts.snapshot());
+            if (preference == OnlineFamilyRecommendation::Hold) persistence = 0;
+            else persistence = preference == previous ? std::min<std::size_t>(2, persistence + 1) : 1;
+            previous = preference;
+            if (persistence == 2 && preference != baseline) {
+                fixed_alarm = baseline != OnlineFamilyRecommendation::Hold;
+                baseline = preference;
+            }
+            counts.reset_window();
+        }
+        fixed_ns += ns(started);
+        started = now();
+        analyzer.record(op.request.operation, op.request.key);
+        WorkloadDriftSignal signal;
+        if (complete) {
+            signal = detector.observe(analyzer.snapshot());
+            analyzer.reset_window();
+        }
+        drift_ns += ns(started);
+        if (complete) {
+            std::cout << op.id << ',' << fixed_alarm << ',' << signal.confirmed << ',' << signal.ready << ','
+                      << signal.distance << ',' << fixed_ns << ',' << drift_ns << '\n';
+            fixed_ns = drift_ns = 0;
+        }
+    }
+}
+
 MigrationCostOptions load_costs(const std::string& path) {
     std::ifstream file(path);
     if (!file) throw std::invalid_argument("Cannot open calibrated cost table");
@@ -52,7 +98,7 @@ MigrationCostOptions load_costs(const std::string& path) {
 int main(int argc,char* argv[]) {
     try {
         std::map<std::string,std::string> args;
-        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability","phases","control","cost-table","horizon-ops","temporary-budget","minimum-net-ns","controller-window","persistent-windows","cooldown-windows"};
+        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability","phases","control","cost-table","horizon-ops","temporary-budget","minimum-net-ns","controller-window","persistent-windows","cooldown-windows","switch-key-at","compact-operations","drift-enter-bps","drift-exit-bps","drift-confirm-windows","detect-only"};
         for(int i=1;i<argc;++i) {
             std::string key=argv[i];
             if(key=="--help") {std::cout<<"ResearchPilot: --output FRESH_DIRECTORY --initial-size N --operations N --clients 1|4 --rate R --reads-bps N --ranges-bps N --inserts-bps N --overwrites-bps N --deletes-bps N --failed-deletes-bps N --value-bytes N --seed N --profile latency|convergence|full|bare --sample-stride N --initial bplus|pgm --reversal snapshot|build|early-replay|late-replay|ready --cancel true|false\n";return 0;}
@@ -83,6 +129,7 @@ int main(int argc,char* argv[]) {
         if (key_selection != "uniform" && key_selection != "hot")
             throw std::invalid_argument("Invalid research key selection");
         s.hot_keys = key_selection == "hot";
+        s.switch_key_selection_at = number("switch-key-at", 0);
         if (args.count("key-file")) s.dataset_keys = load_research_keys(get("key-file", ""), s.initial_population);
         const auto clients = s.clients;
         const bool scalability = boolean("scalability", false);
@@ -92,6 +139,17 @@ int main(int argc,char* argv[]) {
             s.clients = 1; // Generate the same aggregate trace independently of worker count.
         }
         const auto workload=generate_research_workload(s);
+        WorkloadDriftOptions detector;
+        detector.enter_distance = number("drift-enter-bps", 2000) / 10000.;
+        detector.exit_distance = number("drift-exit-bps", 1200) / 10000.;
+        detector.confirmation_windows = number("drift-confirm-windows", 2);
+        if (boolean("detect-only", false)) {
+            const auto window = number("controller-window", 64);
+            if (window < detector.minimum_operations || window > workload.trace.operations.size())
+                throw std::invalid_argument("Detector requires a sufficient observation window");
+            detect_trace(workload.trace, detector, window);
+            return 0;
+        }
         if (boolean("trace-only", false)) {
             std::cout << workload.trace.fingerprint << '\n';
             return 0;
@@ -114,6 +172,7 @@ int main(int argc,char* argv[]) {
         PerformanceOptions o;o.run_id=get("run-id","research-pilot");o.source_label=get("source-label","unrecorded-working-tree");
         o.pressure_validation=boolean("pressure-validation",false);
         o.backend_comparison = boolean("backend-comparison", false);
+        o.compact_operation_csv = boolean("compact-operations", false);
         o.scalability = scalability;
         o.checked_replies = boolean("checked-replies", false);
         o.followup_transitions = o.backend_comparison;
@@ -134,9 +193,11 @@ int main(int argc,char* argv[]) {
         o.migration.maximum_pending_mutations=number("maximum-pending",4096);o.migration.migration_timeout=std::chrono::milliseconds(number("deadline-ms",30000));o.settle_timeout=std::chrono::milliseconds(number("settle-ms",5000));
         const auto control = get("control", "manual");
         if (control == "legacy" || control == "controller") o.control = PerformanceControl::Controller;
-        else if (control == "cost" || control == "cost-three") {
-            const bool three = control == "cost-three";
-            o.control = three ? PerformanceControl::CostAwareThree : PerformanceControl::CostAware;
+        else if (control == "cost" || control == "cost-three" || control == "drift") {
+            const bool drift = control == "drift";
+            const bool three = control != "cost";
+            o.control = drift ? PerformanceControl::DriftAware : three ? PerformanceControl::CostAwareThree : PerformanceControl::CostAware;
+            if (drift) o.controller.drift = detector;
             o.controller.cost = load_costs(get("cost-table", ""));
             auto& cost = *o.controller.cost;
             cost.include_official = three;

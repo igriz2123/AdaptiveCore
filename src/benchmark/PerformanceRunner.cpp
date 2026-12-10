@@ -67,6 +67,7 @@ const char* arrival_mode_name(ArrivalMode a) { return a == ArrivalMode::Schedule
 const char* performance_control_name(PerformanceControl c) {
     if (c == PerformanceControl::CostAware) return "CostAware";
     if (c == PerformanceControl::CostAwareThree) return "CostAwareThree";
+    if (c == PerformanceControl::DriftAware) return "DriftAware";
     return c == PerformanceControl::Manual ? "ManualTarget" : c == PerformanceControl::Controller
         ? "ControllerCancellationEnabled" : "ControllerReversalCancellationDisabled";
 }
@@ -86,7 +87,8 @@ bool performance_latency_sample_selected(std::size_t id, std::uint32_t seed, std
 }
 
 PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceOptions& options) {
-    const bool cost_three = options.control == PerformanceControl::CostAwareThree;
+    const bool drift = options.control == PerformanceControl::DriftAware;
+    const bool cost_three = options.control == PerformanceControl::CostAwareThree || drift;
     const bool cost_mode = options.control == PerformanceControl::CostAware || cost_three;
     const bool official = options.backend == PerformanceBackend::OfficialDynamicPGM ||
         options.initial == IndexChoice::OfficialDynamicPGM ||
@@ -110,6 +112,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
          options.control != PerformanceControl::ControllerNoCancellation && !cost_mode) ||
         (cost_mode != options.controller.cost.has_value()) ||
         (cost_mode && options.controller.cost->include_official != cost_three) ||
+        (options.controller.drift.has_value() != drift) ||
         (options.backend != PerformanceBackend::Online && options.control != PerformanceControl::Manual))
         throw std::invalid_argument("Invalid backend/arrival/control mode combination");
     if (options.pressure_validation && (options.control != PerformanceControl::Manual ||
@@ -309,7 +312,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
             if (write(request.operation)) { std::lock_guard<std::mutex> lock(writer_mutex); invoke(*online); }
             else invoke(*online);
         } else { std::lock_guard<std::mutex> lock(backend_mutex); invoke(*native); }
-        if (controller) controller->observe(request.operation);
+        if (controller) controller->observe(request.operation, request.key);
         if (options.latency_sampling) record.completion_ns = since(origin);
         if (options.latency_sampling && options.arrival != ArrivalMode::Scheduled && options.completion_only_timing && !record.latency_sampled)
             record.scheduled_ns = record.dispatch_ns = record.completion_ns; // No independent arrival in closed loop.

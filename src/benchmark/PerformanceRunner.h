@@ -7,7 +7,7 @@
 
 enum class PerformanceBackend { BPlusTree, PGM, Historical, Online, OfficialDynamicPGM };
 enum class ArrivalMode { Direct, Unlimited, Scheduled };
-enum class PerformanceControl { Manual, Controller, ControllerNoCancellation, CostAware, CostAwareThree };
+enum class PerformanceControl { Manual, Controller, ControllerNoCancellation, CostAware, CostAwareThree, DriftAware };
 const char* performance_backend_name(PerformanceBackend);
 const char* arrival_mode_name(ArrivalMode);
 const char* performance_control_name(PerformanceControl);
@@ -24,6 +24,7 @@ struct PerformanceOptions {
     std::chrono::milliseconds telemetry_window{100}, settle_timeout{5000};
     bool latency_sampling = true, telemetry = true, resource_sampling = true;
     bool operation_csv = true;
+    bool compact_operation_csv = false;
     bool followup_transitions = false;
     bool pressure_validation = false;
     bool checked_replies = false, backend_comparison = false;

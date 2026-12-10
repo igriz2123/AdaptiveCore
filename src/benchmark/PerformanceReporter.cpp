@@ -103,7 +103,8 @@ void write_performance_results(const std::string& path, const PerformanceResult&
         const auto& s = *item.second; const bool available=r.options.latency_sampling&&s.samples;
         emit(files[1],r,{item.first,cell(s.samples),available ? cell(s.average_nanoseconds) : "",available ? cell(s.p50_nanoseconds) : "",available ? cell(s.p95_nanoseconds) : "",available ? cell(s.p99_nanoseconds) : "",available ? cell(s.maximum_nanoseconds) : ""});
     }
-    files[2] << meta_header << ",OperationId,Client,Executions,ScheduledNs,DispatchNs,ActualStartNs,CompletionNs,MutationCompletionNs,SchedulerLatenessNs,QueueDelayNs,QueueWaitNs,ServiceLatencyNs,ResponseLatencyNs,NewKeyInsert,Overwrite,SuccessfulDelete,FailedDelete,ReinsertAfterDelete,LogicalMutationSequence,CapturedMigrationOrdinal";
+    if (!r.options.compact_operation_csv) files[2] << meta_header << ',';
+    files[2] << "OperationId,Client,Executions,ScheduledNs,DispatchNs,ActualStartNs,CompletionNs,MutationCompletionNs,SchedulerLatenessNs,QueueDelayNs,QueueWaitNs,ServiceLatencyNs,ResponseLatencyNs,NewKeyInsert,Overwrite,SuccessfulDelete,FailedDelete,ReinsertAfterDelete,LogicalMutationSequence,CapturedMigrationOrdinal";
     if (r.options.backend_comparison) files[2] << ",OperationKind";
     files[2] << '\n';
     for (const auto& s : r.samples) {
@@ -112,7 +113,8 @@ void write_performance_results(const std::string& path, const PerformanceResult&
             s.new_key_insert || s.overwrite || s.successful_delete || s.failed_delete ? cell(s.mutation_ns) : "",cell(s.dispatch_ns-s.scheduled_ns),cell(s.start_ns-s.scheduled_ns),cell(s.start_ns-s.dispatch_ns),cell(s.completion_ns-s.start_ns),cell(s.completion_ns-s.scheduled_ns),
             cell(s.new_key_insert),cell(s.overwrite),cell(s.successful_delete),cell(s.failed_delete),cell(s.reinsert),s.logical_mutation_sequence?cell(s.logical_mutation_sequence):"",s.captured_migration_ordinal?cell(s.captured_migration_ordinal):""};
         if (r.options.backend_comparison) fields.emplace_back(operation_kind(s));
-        emit(files[2],r,std::move(fields));
+        if (r.options.compact_operation_csv) row(files[2], fields);
+        else emit(files[2],r,std::move(fields));
     }
     files[3] << meta_header << ",IntervalStartNs,IntervalEndNs,PartialInterval,ScheduledCount,DispatchedCount,AdmittedCount,CompletedCount,SuccessfulMutations,ReplayApplications,LambdaMutationsPerSecond,MuApplicationsPerSecond,NewKeyInserts,Overwrites,SuccessfulDeletes,FailedDeletes,Reinserts,OfferedNotAdmitted,DispatchedNotStarted,ActiveRequests,StatusNominalEndNs,StatusReadStartNs,StatusReadEndNs,StatusObservationLatenessNs,ObservedMigrationOrdinal,MigrationStage,SourceSequence,CandidateSequence,SequenceLag,MaximumObservedSequenceLag,PendingEntries,PendingEstimatedBytes,DetachedRetainedEntries,DetachedUnappliedEntries,DetachedEstimatedBytes,ModelPrepareCumulativeNs,CandidatePgmRebuildCount,ActiveMutationSequence,OfferedNotCompleted,DispatchedNotCompleted,CapturedSourceMutations,SourceLambdaMutationsPerSecond,ObservationCount,FirstObservationReadEndNs,LastObservationReadEndNs,StateCoverage,CumulativeSuccessfulMutations,CumulativeReplayApplications\n";
     for (const auto& w : r.windows) {
@@ -168,6 +170,18 @@ void write_performance_results(const std::string& path, const PerformanceResult&
                         d.reason, s.reason, migration_state_name(d.migration_state), cell(d.observed_migration_ns)});
         costs.flush();
         if (!costs) throw std::runtime_error("Cannot write cost decisions");
+    }
+    if (r.options.controller.drift) {
+        std::ofstream stream(directory / "drift_windows.csv");
+        stream << "Observation,Ready,Pending,Confirmed,Regime,Distance,MixDistance,SkewDistance,RepeatedKeyFraction,ComputeNs\n";
+        for (const auto& d : r.decisions) {
+            const auto& s = *d.drift;
+            row(stream, {cell(d.operation_number), cell(s.ready), cell(s.pending), cell(s.confirmed), cell(s.regime),
+                         cell(s.distance), cell(s.mix_distance), cell(s.skew_distance), cell(s.repeated_key_fraction),
+                         cell(d.drift_compute_ns)});
+        }
+        stream.flush();
+        if (!stream) throw std::runtime_error("Cannot write workload drift telemetry");
     }
     files[6] << meta_header << ",ApplyObservedNs,ObservedMigrationOrdinal,MutationSequence\n";
     for (const auto& event : r.replay_events) emit(files[6],r,{cell(event.time_ns),cell(event.generation),cell(event.sequence)});

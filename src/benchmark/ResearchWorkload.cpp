@@ -38,7 +38,8 @@ void validate_research_workload(const ResearchWorkloadSpec& s) {
         std::any_of(weights.begin(),weights.end(),[](auto n){return n>10000;}) ||
         std::accumulate(weights.begin(),weights.end(),0ULL) != 10000)
         throw std::invalid_argument("Invalid numeric research workload specification");
-    if(s.prefix_operations>=s.total_operations || std::any_of(s.prefix_bps.begin(),s.prefix_bps.end(),[](auto n){return n>10000;}) ||
+    if(s.prefix_operations>=s.total_operations || s.switch_key_selection_at > s.total_operations ||
+        std::any_of(s.prefix_bps.begin(),s.prefix_bps.end(),[](auto n){return n>10000;}) ||
         std::accumulate(s.prefix_bps.begin(),s.prefix_bps.end(),0ULL)!=10000)
         throw std::invalid_argument("Invalid numeric prefix composition");
     if (s.delete_bps > s.new_insert_bps &&
@@ -98,7 +99,8 @@ ResearchWorkload generate_research_workload(const ResearchWorkloadSpec& s) {
     for(std::size_t i=0;i<s.total_operations;++i) {
         const auto c=i%s.clients;auto& keys=live[c];auto& dead=deleted[c];
         const auto pick = [&] {
-            if (s.hot_keys && rng() % 10 < 9)
+            const bool switched = s.switch_key_selection_at && i + 1 >= s.switch_key_selection_at;
+            if (s.hot_keys != switched && rng() % 10 < 9)
                 return rng() % std::max<std::size_t>(1, keys.size() / 10);
             return rng() % keys.size();
         };

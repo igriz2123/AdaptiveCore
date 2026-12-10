@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="393" viewBox="0 0 900 393" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="24" y="33" text-anchor="start" font-family="Arial,sans-serif" font-size="21" fill="#172636">Cumulative response time (ms)</text>
+<path d="M 733.6941614080156 52 V 338" stroke="#697685" stroke-dasharray="4 4"/>
+<text x="338" y="73" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">stable (n=18)</text>
+<path d="M 718.6871615462494 68 H 742.6950684640962" stroke="#146669" stroke-width="3"/>
+<circle cx="730.1751020830203" cy="68" r="5" fill="#146669"/>
+<text x="338" y="112" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">abrupt (n=20)</text>
+<path d="M 724.6046081495692 107 H 744.3420410645892" stroke="#146669" stroke-width="3"/>
+<circle cx="734.1796944093685" cy="107" r="5" fill="#146669"/>
+<text x="338" y="151" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">gradual (n=20)</text>
+<path d="M 731.7858179486341 146 H 749.7854033989313" stroke="#146669" stroke-width="3"/>
+<circle cx="740.5161797991188" cy="146" r="5" fill="#146669"/>
+<text x="338" y="190" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">brief (n=20)</text>
+<path d="M 727.4311420672651 185 H 746.8590752626865" stroke="#146669" stroke-width="3"/>
+<circle cx="737.066668471314" cy="185" r="5" fill="#146669"/>
+<text x="338" y="229" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">sustained (n=20)</text>
+<path d="M 385.65517241379314 224 H 774.2050741621522" stroke="#146669" stroke-width="3"/>
+<circle cx="625.3813023914554" cy="224" r="5" fill="#146669"/>
+<text x="338" y="268" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">reversals (n=19)</text>
+<path d="M 726.7747789194318 263 H 806.3448275862069" stroke="#146669" stroke-width="3"/>
+<circle cx="767.9723768165561" cy="263" r="5" fill="#146669"/>
+<text x="338" y="307" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">skew (n=20)</text>
+<path d="M 720.4211134475038 302 H 748.9849315625795" stroke="#146669" stroke-width="3"/>
+<circle cx="734.2021528658349" cy="302" r="5" fill="#146669"/>
+<text x="352.0" y="356" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-71</text>
+<text x="449.6" y="356" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-52.8</text>
+<text x="547.2" y="356" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-34.7</text>
+<text x="644.8" y="356" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-16.5</text>
+<text x="742.4000000000001" y="356" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">1.62</text>
+<text x="840.0" y="356" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">19.8</text>
+<text x="596.0" y="381" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#172636">drift − cost-three, paired 95% interval</text>
+</svg>
