@@ -78,7 +78,8 @@ def timed(path, case):
     options = case["options"]
     rate = int(options["rate"])
     count = case["operations"]
-    schedule = [i * 10**9 // rate for i in range(count)]
+    burst = options.get("burst-arrivals") == "true"
+    schedule = [(i // 8 * 8 if burst else i) * 10**9 // rate for i in range(count)]
     require(run["RunId"] == case["id"] and int(run["Seed"]) == case["seed"]
             and int(run["InitialEntries"]) == int(options["initial-size"])
             and int(run["Clients"]) == int(options.get("clients", 1))

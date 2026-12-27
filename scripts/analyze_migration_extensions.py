@@ -4,7 +4,7 @@ from collections import defaultdict
 import json
 from pathlib import Path
 
-from analyze_optional_study import chart, paired_effect, read_job, save_csv
+from analyze_optional_study import chart, paired_effect, percentages, read_job, save_csv
 from run_optional_study import digest, dump, require, rows
 
 
@@ -46,10 +46,23 @@ def analyze(raw, output):
                     lag=int(migration["MaximumObservedSequenceLag"]), buffer_bytes=int(migration["PeakRetainedLogEstimatedBytes"]),
                     coalescing_ms=int(migration["CoalescingNs"]) / 1e6,
                     distinct_batch_keys=int(migration["DistinctKeysAcrossBatches"]) if migration["DistinctKeysAcrossBatches"] else None,
-                    cleanup_ms=float(migration["CancellationCleanupNs"]) / 1e6 if migration["CancellationCleanupNs"] else None,
-                    response_target_fraction=sum(int(op["ResponseLatencyNs"]) > 250000 for op in operations) / len(operations))
+                    cleanup_ms=float(migration["CancellationCleanupNs"]) / 1e6 if migration["CancellationCleanupNs"] else None)
+        if "latency-target-us" in case["options"]:
+            target = 1000 * case["options"]["latency-target-us"]
+            for kind in ("Service", "Response"):
+                item[f"{kind.lower()}_target_fraction"] = sum(
+                    int(op[kind + "LatencyNs"]) > target for op in operations) / len(operations)
+            wait = [int(op["ForegroundIndexWaitNs"]) for op in operations if op.get("ForegroundIndexWaitNs")]
+            if wait:
+                for percentile, amount in percentages(wait).items():
+                    item[f"foreground_wait_{percentile}_ms"] = amount / 1e6
         for name in ("SchedulerCheckpoints", "SchedulerPacedCheckpoints", "SchedulerPauseNs", "SchedulerDecisionNs"):
             item[name] = int(migration[name]) if migration.get(name) else None
+        if "adaptive-schedule" in case["options"]:
+            decision_rows = rows(directory / "migration_scheduler.csv")
+            item["scheduler_rows"] = len(decision_rows)
+            for name in ("foreground latency pressure", "logical backlog pressure", "migration deadline approaching"):
+                item[name] = sum(row["Reason"] == name for row in decision_rows)
         item["offered_ops_s"] = float(run["OfferedOpsPerSecond"])
         records.append(item)
     save_csv(output / "validity.csv", validity)
@@ -64,7 +77,8 @@ def analyze(raw, output):
                "published", "MigrationTotal_ms", "ActiveReplay_ms", "Snapshot_ms", "Build_ms", "ModelPrepare_ms",
                "response_p50_ms", "response_p95_ms", "response_p99_ms", "service_p50_ms", "service_p95_ms",
                "service_p99_ms", "scheduled_window_ops_s", "drain_ops_s", "process_cpu_ms", "process_peak_mib",
-               "response_target_fraction", "SchedulerPauseNs", "SchedulerDecisionNs")
+               "service_target_fraction", "response_target_fraction", "foreground_wait_p50_ms", "foreground_wait_p95_ms",
+               "foreground_wait_p99_ms", "SchedulerPauseNs", "SchedulerDecisionNs")
     effects = []
     for cell in dict.fromkeys(x["cell"] for x in records):
         for first, second in comparisons:

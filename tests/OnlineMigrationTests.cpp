@@ -728,7 +728,59 @@ void test_compressed_replay() {
     }
 }
 
+void test_adaptive_scheduling() {
+    const IndexChoice families[]{IndexChoice::BPlusTree, IndexChoice::PGM, IndexChoice::OfficialDynamicPGM};
+    for (const auto source : families) for (const auto target : families) {
+        if (source == target || !migration_backend_available(source) || !migration_backend_available(target)) continue;
+        for (const bool cancel : {false, true}) {
+            Pause build, paced;
+            bool saw_pace = false;
+            bool saw_pressure = false;
+            OnlineMigrationOptions options;
+            options.scheduler.emplace();
+            options.maximum_pending_mutations = 512;
+            options.on_stage = [&](MigrationState stage) {
+                if (stage == MigrationState::Building) build.stop();
+            };
+            options.on_schedule = [&](const MigrationSchedulingDecision& d) {
+                if (d.reason == MigrationSchedulingReason::Backlog) {
+                    CHECK(d.requested_pause.count() == 0);
+                    saw_pressure = true;
+                }
+                if (d.reason == MigrationSchedulingReason::Latency && !saw_pace) {
+                    CHECK(d.requested_pause.count() > 0);
+                    saw_pace = true;
+                    paced.stop();
+                }
+            };
+            OnlineAdaptiveIndex index(source, options);
+            for (int key = 0; key < 1024; ++key) index.insert(key, "seed");
+            auto reader = std::make_optional(index.acquire_read());
+            CHECK(index.start_migration(target));
+            build.wait();
+            for (int i = 0; i < 64; ++i) index.observe_foreground_service(1ms);
+            build.resume();
+            paced.wait();
+            CHECK(index.current_choice() == source && !index.migration_status().cutover_committed);
+            for (int i = 0; i < 160; ++i) index.insert(1, "new");
+            if (cancel) CHECK(index.cancel_migration());
+            reader.reset();
+            paced.resume();
+            CHECK(index.wait_for_migration(5s));
+            const auto state = index.migration_status();
+            CHECK(state.scheduler_paced_checkpoints >= 1 && index.find(1) == "new" && index.size() == 1024);
+            if (cancel) {
+                CHECK(state.state == MigrationState::Cancelled && index.current_choice() == source);
+            } else {
+                CHECK(saw_pressure && state.state == MigrationState::Completed && state.old_index_reclaimed);
+                CHECK(state.cutover_sequence == state.source_sequence && state.candidate_sequence == state.source_sequence);
+            }
+        }
+    }
+}
+
 int main() {
+    test_adaptive_scheduling();
     test_compressed_replay();
     test_bidirectional_replay();
     test_snapshot_preserves_unscanned_values();

@@ -44,7 +44,8 @@ struct Client {
 };
 
 void run(IndexChoice source, IndexChoice target, unsigned size, unsigned clients,
-         unsigned writes, unsigned ranges, const std::string& mode, const std::string& commands) {
+         unsigned writes, unsigned ranges, const std::string& mode, const std::string& commands,
+         bool compression, std::optional<unsigned> latency_target_us) {
     const bool automatic = mode == "migrate" || mode == "cancel";
     if (!migration_backend_available(source) || !migration_backend_available(target) ||
         (mode != "manual" && mode != "migrate" && mode != "cancel") ||
@@ -82,12 +83,27 @@ void run(IndexChoice source, IndexChoice target, unsigned size, unsigned clients
                       << ",\"cutover_ns\":" << state.cutover_time.count()
                       << ",\"retired\":" << boolean(state.retired_generation_present)
                       << ",\"reclaimed\":" << boolean(state.old_index_reclaimed)
-                      << ",\"log_entries\":" << state.log_current_entries << '}';
+                      << ",\"log_entries\":" << state.log_current_entries
+                      << ",\"physical_replay\":" << state.physical_replay_operations << '}';
         });
     };
     OnlineMigrationOptions options;
     options.migration_timeout = 5s;
     options.maximum_pending_mutations = 4096;
+    options.compress_detached_replay = compression;
+    if (latency_target_us) {
+        options.scheduler = MigrationSchedulingOptions{std::chrono::microseconds(*latency_target_us)};
+        options.on_schedule = [&](const MigrationSchedulingDecision& decision) {
+            emit([&] {
+                std::cout << "{\"type\":\"scheduler\",\"target_ns\":" << decision.target.count()
+                          << ",\"foreground_p95_ns\":";
+                if (decision.sample_count >= 16) std::cout << decision.foreground_p95.count();
+                else std::cout << "null";
+                std::cout << ",\"reason\":\"" << migration_scheduling_reason(decision.reason)
+                          << "\",\"pause_us\":" << decision.requested_pause.count() << '}';
+            });
+        };
+    }
     options.on_stage = [&](MigrationState stage) {
         snapshot("stage", observed->migration_status());
         if (mode == "cancel" && stage == MigrationState::Building && !abort_pause.load()) {
@@ -171,7 +187,9 @@ void run(IndexChoice source, IndexChoice target, unsigned size, unsigned clients
                         ++record.point;
                         ++window_point;
                     }
-                    record.latencies.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - before).count());
+                    const auto service = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - before);
+                    record.latencies.push_back(service.count());
+                    if (latency_target_us) index.observe_foreground_service(service);
                     ++operations;
                     if (n % 8 == 0) std::this_thread::sleep_for(4ms);
                 }
@@ -258,9 +276,13 @@ int main(int argc, char** argv) {
             std::cout << "{\"official\":" << boolean(migration_backend_available(IndexChoice::OfficialDynamicPGM)) << "}\n";
             return 0;
         }
-        if (argc != 9) throw std::invalid_argument("expected source target size clients write% range% mode command-file");
+        if (argc != 9 && argc != 11)
+            throw std::invalid_argument("expected source target size clients write% range% mode command-file [compression target-us]");
+        const bool compression = argc == 11 && number(argv[9], 0, 1) == 1;
+        const auto target_us = argc == 11 ? number(argv[10], 0, 100000) : 0;
         run(family(argv[1]), family(argv[2]), number(argv[3], 256, 4096), number(argv[4], 1, 4),
-            number(argv[5], 0, 100), number(argv[6], 0, 100), argv[7], argv[8]);
+            number(argv[5], 0, 100), number(argv[6], 0, 100), argv[7], argv[8], compression,
+            target_us ? std::make_optional(target_us) : std::nullopt);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

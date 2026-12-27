@@ -105,6 +105,17 @@ class Dashboard(unittest.TestCase):
         state = self.await_state(lambda s: not s["running"])
         self.assertEqual(next(e for e in state["events"] if e["type"] == "result")["completed"], 2)
 
+    def test_migration_extensions(self):
+        preset = dict(zip(FIELDS, PRESETS["forward"]))
+        self.request("/api/start", {**preset, "compression": True, "latency_target_us": 20})
+        state = self.await_state(lambda s: any(e["type"] == "terminal" for e in s["events"]))
+        terminal = next(e for e in state["events"] if e["type"] == "terminal")
+        self.assertEqual(terminal["stage"], "Completed")
+        self.assertEqual(terminal["lag"], 0)
+        self.assertLessEqual(terminal["physical_replay"], terminal["replayed"])
+        self.assertTrue(any(e["type"] == "scheduler" and e["target_ns"] == 20000 for e in state["events"]))
+        self.request("/api/action", {"action": "stop"})
+
     def test_post_run_and_watchdog(self):
         self.start("drift")
         state = self.await_state(lambda s: not s["running"])

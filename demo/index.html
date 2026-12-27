@@ -37,6 +37,8 @@
               <label>Ranges (%)<input required type="number" name="ranges" min="0" max="100"></label>
             </div>
             <label>Trigger<select name="mode"><option value="manual">Manual controls</option><option value="migrate">Scripted migration</option><option value="cancel">Scripted reversal and cancellation</option></select></label>
+            <label><input type="checkbox" name="compression"> Compress detached replay</label>
+            <label>Scheduler target (µs, 0 for off)<input required type="number" name="latency_target_us" value="0" min="0" max="100000"></label>
             <p id="scope" class="muted"></p>
             <div class="actions"><button class="primary" id="start">Start run</button><button type="button" id="stop" disabled>Stop</button></div>
           </form>

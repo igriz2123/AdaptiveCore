@@ -13,7 +13,9 @@ const stages = ["Snapshot", "Mutation capture", "Construction", "Replay and catc
   "Target ready", "Cutover", "Reader drain", "Reclamation", "Cancellation and cleanup"];
 const tiles = ["Operations", "Ops/s", "Point / range", "Put / erase", "Attempts / completed", "Cancelled",
   "Pending / detached", "Sequence lag", "CPU ms", "Working set", "Private commit", "p50 / p95 / p99 (ms)",
-  "Initial / final entries", "Foreground clients", "Controller", "Maximum pending"];
+  "Initial / final entries", "Foreground clients", "Controller", "Maximum pending",
+  "Physical records retained", "Physical replay calls", "Replay progress (logical)", "Calls avoided",
+  "Scheduler", "Target / recent p95 (µs)"];
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -89,6 +91,9 @@ function render(state) {
   const controller = {manual:"Manual", legacy:"Legacy", cost:"Cost-aware binary", "cost-three":"Cost-aware three-backend",
     drift:"Drift-aware cost"}[state.config?.controller];
   const migration = latest("migration")?.data;
+  const scheduler = latest("scheduler") ?? latest("scheduler-post")?.data;
+  const logical = live?.replayed ?? migration?.ReplayedMutations;
+  const physical = live?.physical_replay ?? migration?.PhysicalReplayOperations;
   const response = events.find(e => e.type === "latency" && e.data.Definition === "ResponseLatency")?.data;
   const phase = live?.stage ?? migration?.State ?? (state.running ? "Running" : "Idle");
   const manual = state.config?.controller === "manual";
@@ -154,7 +159,13 @@ function render(state) {
     mib(run?.WorkingSetEndBytes ?? metrics?.working_set_bytes), mib(run?.PrivateCommitEndBytes ?? metrics?.private_bytes),
     latency.length ? latency.map(ms).join(" / ") : null,
     state.config ? number(state.config.size, 0) + " / " + number(result?.dataset_size ?? run?.FinalEntries, 0) : null,
-    number(state.config?.clients, 0), controller, number(live?.maximum_pending ?? migration?.MaximumPendingEntries, 0)];
+    number(state.config?.clients, 0), controller, number(live?.maximum_pending ?? migration?.MaximumPendingEntries, 0),
+    number(live?.log_entries, 0), number(physical, 0), number(logical, 0),
+    Number(logical) > 0 && Number(physical) <= Number(logical) ? number((1 - physical / logical) * 100) + "%" : null,
+    scheduler?.reason ?? scheduler?.Reason ?? (state.config?.latency_target_us ? "Awaiting a decision" : "Off"),
+    state.config?.latency_target_us ? number(state.config.latency_target_us) + " / " +
+      number(scheduler?.foreground_p95_ns != null ? scheduler.foreground_p95_ns / 1000 :
+        scheduler?.ForegroundP95Ns ? scheduler.ForegroundP95Ns / 1000 : null) : null];
   [...$("metrics").children].forEach((node, i) => { node.lastElementChild.textContent = values[i] ?? "Unavailable"; });
   chart(events.filter(e => e.type === "metrics").slice(-35).map(e => e.rate));
   const messages = [];
@@ -232,6 +243,8 @@ async function init() {
     const data = Object.fromEntries(["initial", "target", "size", "clients", "writes", "ranges", "mode", "controller"]
       .map(k => [k, ["size","clients","writes","ranges"].includes(k) ? Number(form.elements[k].value) : form.elements[k].value]));
     if (data.controller !== "manual") data.target = data.initial === "pgm" ? "bplus" : "pgm";
+    data.compression = form.elements.compression.checked;
+    data.latency_target_us = Number(form.elements.latency_target_us.value);
     call("/api/start", data);
   });
   $("stop").onclick = () => call("/api/action", {action: "stop"});

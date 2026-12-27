@@ -6,6 +6,13 @@
 #include <limits>
 #include <stdexcept>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
 using Clock = std::chrono::steady_clock;
 std::chrono::nanoseconds elapsed(Clock::time_point begin) {
@@ -16,7 +23,54 @@ bool terminal(MigrationState state) {
            state == MigrationState::Cancelled || state == MigrationState::Failed;
 }
 struct MigrationStopped {};
+
+class MigrationPacer {
+public:
+    MigrationPacer() {
+#ifdef _WIN32
+        timer_ = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002, TIMER_ALL_ACCESS);
+#endif
+    }
+    ~MigrationPacer() {
+#ifdef _WIN32
+        if (timer_) CloseHandle(timer_);
+#endif
+    }
+    void wait(std::chrono::microseconds delay) {
+#ifdef _WIN32
+        LARGE_INTEGER due;
+        due.QuadPart = -delay.count() * 10;
+        if (timer_ && SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE) &&
+            WaitForSingleObject(timer_, 1) == WAIT_OBJECT_0) return;
+        // This toolchain may round sub-millisecond sleep requests down to zero.
+        Sleep(1);
+#else
+        std::this_thread::sleep_until(Clock::now() + delay);
+#endif
+    }
+
+private:
+#ifdef _WIN32
+    HANDLE timer_ = nullptr;
+#endif
+};
+
+thread_local std::chrono::nanoseconds* measured_wait = nullptr;
+
+std::unique_lock<std::mutex> foreground_lock(std::mutex& mutex) {
+    if (!measured_wait) return std::unique_lock<std::mutex>(mutex);
+    const auto began = Clock::now();
+    std::unique_lock<std::mutex> lock(mutex);
+    *measured_wait += elapsed(began);
+    return lock;
 }
+}
+
+ForegroundWaitMeasurement::ForegroundWaitMeasurement(std::chrono::nanoseconds& wait) : previous_(measured_wait) {
+    measured_wait = &wait;
+}
+
+ForegroundWaitMeasurement::~ForegroundWaitMeasurement() { measured_wait = previous_; }
 
 struct OnlineAdaptiveIndex::Generation {
     IndexChoice choice;
@@ -44,6 +98,17 @@ const char* migration_state_name(MigrationState state) {
     return "Unknown";
 }
 
+const char* migration_scheduling_reason(MigrationSchedulingReason reason) {
+    switch (reason) {
+    case MigrationSchedulingReason::InsufficientSamples: return "insufficient recent samples";
+    case MigrationSchedulingReason::Normal: return "within hysteresis band or below target";
+    case MigrationSchedulingReason::Latency: return "foreground latency pressure";
+    case MigrationSchedulingReason::Backlog: return "logical backlog pressure";
+    case MigrationSchedulingReason::Deadline: return "migration deadline approaching";
+    }
+    return "unknown";
+}
+
 OnlineAdaptiveIndex::ReadLease::ReadLease(std::shared_ptr<Generation> generation)
     : generation_(std::move(generation)) {
     std::lock_guard<std::mutex> lock(generation_->readers_mutex);
@@ -67,12 +132,12 @@ void OnlineAdaptiveIndex::ReadLease::release() {
 OnlineAdaptiveIndex::ReadLease::~ReadLease() { release(); }
 std::optional<std::string> OnlineAdaptiveIndex::ReadLease::find(int key) const {
     if (!generation_) throw std::logic_error("Moved-from read lease");
-    std::lock_guard<std::mutex> lock(generation_->data_mutex);
+    auto lock = foreground_lock(generation_->data_mutex);
     return generation_->index->find(key);
 }
 std::vector<Index::Entry> OnlineAdaptiveIndex::ReadLease::range(int lower, int upper) const {
     if (!generation_) throw std::logic_error("Moved-from read lease");
-    std::lock_guard<std::mutex> lock(generation_->data_mutex);
+    auto lock = foreground_lock(generation_->data_mutex);
     return generation_->index->range(lower, upper);
 }
 std::size_t OnlineAdaptiveIndex::ReadLease::size() const {
@@ -86,6 +151,9 @@ OnlineAdaptiveIndex::OnlineAdaptiveIndex(IndexChoice initial, OnlineMigrationOpt
     if (!options_.snapshot_batch_size || !options_.replay_batch_size ||
         !options_.maximum_pending_mutations || options_.migration_timeout.count() <= 0)
         throw std::invalid_argument("Migration batches, backlog and timeout must be positive");
+    if (options_.scheduler && (options_.scheduler->latency_target.count() <= 0 ||
+        options_.scheduler->pause.count() <= 0 || options_.scheduler->pause > std::chrono::microseconds(500)))
+        throw std::invalid_argument("Scheduling target and bounded pause must be positive");
     active_ = make_generation(initial);
     status_.source = status_.target = initial;
 }
@@ -107,7 +175,7 @@ void OnlineAdaptiveIndex::require_healthy() const {
     if (poisoned_) throw std::runtime_error("Foreground index mutation failed; instance is fail-closed");
 }
 OnlineAdaptiveIndex::ReadLease OnlineAdaptiveIndex::acquire_read() const {
-    std::lock_guard<std::mutex> lock(gate_);
+    auto lock = foreground_lock(gate_);
     require_healthy();
     return ReadLease(active_);
 }
@@ -172,7 +240,7 @@ void OnlineAdaptiveIndex::insert(int key, const std::string& value) {
 std::uint64_t OnlineAdaptiveIndex::insert_sequenced(int key, const std::string& value) {
     std::string prepared(value);
     if (options_.on_before_insert_gate) options_.on_before_insert_gate();
-    std::lock_guard<std::mutex> gate(gate_);
+    auto gate = foreground_lock(gate_);
     require_healthy();
     if (sequence_ == std::numeric_limits<std::uint64_t>::max())
         throw std::overflow_error("Mutation sequence exhausted");
@@ -187,7 +255,7 @@ std::uint64_t OnlineAdaptiveIndex::insert_sequenced(int key, const std::string& 
         throw; // Active index has not been touched.
     }
     try {
-        std::lock_guard<std::mutex> data(active_->data_mutex);
+        auto data = foreground_lock(active_->data_mutex);
         active_->index->insert(key, value);
     } catch (...) {
         if (queued) discard_last_mutation();
@@ -212,7 +280,7 @@ bool OnlineAdaptiveIndex::erase(int key) {
     return erase_sequenced(key).has_value();
 }
 std::optional<std::uint64_t> OnlineAdaptiveIndex::erase_sequenced(int key) {
-    std::lock_guard<std::mutex> gate(gate_);
+    auto gate = foreground_lock(gate_);
     require_healthy();
     const auto existing = canonical_.find(key);
     if (existing == canonical_.end()) return std::nullopt;
@@ -221,7 +289,7 @@ std::optional<std::uint64_t> OnlineAdaptiveIndex::erase_sequenced(int key) {
     preserve_snapshot_value(key);
     const bool queued = queue_mutation({sequence_ + 1, key, std::nullopt});
     try {
-        std::lock_guard<std::mutex> data(active_->data_mutex);
+        auto data = foreground_lock(active_->data_mutex);
         if (!active_->index->erase(key)) throw std::logic_error("Active/canonical delete mismatch");
     } catch (...) {
         if (queued) discard_last_mutation();
@@ -323,6 +391,74 @@ bool OnlineAdaptiveIndex::stop_requested() {
     return true;
 }
 void OnlineAdaptiveIndex::check_stop() { if (stop_requested()) throw MigrationStopped{}; }
+
+void OnlineAdaptiveIndex::observe_foreground_service(std::chrono::nanoseconds service) {
+    if (!options_.scheduler || service.count() < 0) return;
+    std::lock_guard<std::mutex> lock(scheduling_samples_mutex_);
+    const auto now = Clock::now();
+    if (now - last_sample_at_ > std::chrono::milliseconds(20)) scheduling_sample_count_ = 0;
+    scheduling_samples_[scheduling_sample_count_++ % scheduling_samples_.size()] = service;
+    last_sample_at_ = now;
+}
+
+void OnlineAdaptiveIndex::schedule_work(MigrationState stage) {
+    constexpr std::size_t budget = 32;
+    if (!options_.scheduler || ++scheduler_units_ < budget) return;
+    scheduler_units_ = 0;
+    const auto began = Clock::now();
+    MigrationSchedulingDecision decision{};
+    decision.stage = stage;
+    decision.work_units = budget;
+    decision.target = options_.scheduler->latency_target;
+    {
+        std::lock_guard<std::mutex> gate(gate_);
+        decision.pending = pending_.size();
+        decision.sequence_lag = sequence_ - applied_candidate_sequence_.load();
+    }
+    decltype(scheduling_samples_) samples{};
+    {
+        std::lock_guard<std::mutex> lock(scheduling_samples_mutex_);
+        if (began - last_sample_at_ <= std::chrono::milliseconds(20)) {
+            samples = scheduling_samples_;
+            decision.sample_count = std::min(scheduling_sample_count_, samples.size());
+        }
+    }
+    if (decision.sample_count >= 16) {
+        const auto percentile = samples.begin() + (decision.sample_count * 95 + 99) / 100 - 1;
+        std::nth_element(samples.begin(), percentile, samples.begin() + decision.sample_count);
+        decision.foreground_p95 = *percentile;
+    }
+    const auto high_backlog = std::max<std::size_t>(1, options_.maximum_pending_mutations / 4);
+    if (deadline_ - began <= options_.migration_timeout / 4)
+        decision.reason = MigrationSchedulingReason::Deadline;
+    else if (decision.sequence_lag >= high_backlog)
+        decision.reason = MigrationSchedulingReason::Backlog;
+    else if (decision.sample_count < 16)
+        decision.reason = MigrationSchedulingReason::InsufficientSamples;
+    else {
+        if (decision.foreground_p95 > decision.target) scheduler_throttled_ = true;
+        else if (decision.foreground_p95 <= decision.target * .8) scheduler_throttled_ = false;
+        decision.reason = scheduler_throttled_ ? MigrationSchedulingReason::Latency : MigrationSchedulingReason::Normal;
+    }
+    if (decision.reason == MigrationSchedulingReason::Latency && !cancel_.load() && !shutdown_.load())
+        decision.requested_pause = options_.scheduler->pause;
+    const auto decision_ns = elapsed(began);
+    std::chrono::nanoseconds pause_elapsed{0};
+    if (decision.requested_pause.count()) {
+        const auto pause_started = Clock::now();
+        thread_local MigrationPacer pacer;
+        pacer.wait(decision.requested_pause);
+        pause_elapsed = elapsed(pause_started);
+    }
+    {
+        std::lock_guard<std::mutex> gate(gate_);
+        ++status_.scheduler_checkpoints;
+        status_.scheduler_paced_checkpoints += decision.requested_pause.count() != 0;
+        status_.scheduler_decision_time += decision_ns;
+        status_.scheduler_pause_time += pause_elapsed;
+    }
+    if (options_.on_schedule) options_.on_schedule(decision);
+}
 void OnlineAdaptiveIndex::observe(MigrationState state) {
     {
         std::lock_guard<std::mutex> gate(gate_);
@@ -370,6 +506,8 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
     std::optional<Clock::time_point> catchup_started;
     std::size_t partial_replayed = 0;
     std::size_t partial_physical = 0;
+    scheduler_units_ = 0;
+    scheduler_throttled_ = false;
     const auto record_partial = [&] {
         std::lock_guard<std::mutex> gate(gate_);
         status_.candidate_entries = candidate ? candidate->index->size() : 0;
@@ -429,6 +567,7 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                 status_.snapshot_estimated_logical_bytes += batch_logical_bytes;
             }
             if (options_.on_snapshot_batch) options_.on_snapshot_batch(snapshot.size());
+            if (options_.scheduler) schedule_work(MigrationState::Snapshotting);
             if (done) break;
             std::this_thread::yield();
         }
@@ -444,7 +583,10 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
         phase_started = build_started;
         candidate = make_generation(target);
         if (!candidate->backend->load_sorted_snapshot(
-                *candidate->index, snapshot, [this] { return stop_requested(); },
+                *candidate->index, snapshot, [this] {
+                    if (options_.scheduler) schedule_work(MigrationState::Building);
+                    return stop_requested();
+                },
                 options_.on_build_progress)) throw MigrationStopped{};
         std::vector<Entry>{}.swap(snapshot);
         {
@@ -498,6 +640,7 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                     for (const auto& mutation : batch) {
                         check_stop();
                         if (last.at(mutation.key) != mutation.sequence) continue;
+                        if (options_.scheduler) schedule_work(MigrationState::CatchingUp);
                         if (options_.on_before_compressed_apply) options_.on_before_compressed_apply(mutation.key);
                         check_stop();
                         if (mutation.value) candidate->index->insert(mutation.key, *mutation.value);
@@ -516,6 +659,10 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                         check_stop();
                         if (mutation.sequence != candidate_sequence + 1)
                             throw std::logic_error("Non-contiguous migration replay");
+                        if (options_.scheduler) {
+                            schedule_work(MigrationState::CatchingUp);
+                            check_stop();
+                        }
                         if (mutation.value) candidate->index->insert(mutation.key, *mutation.value);
                         else if (!candidate->index->erase(mutation.key))
                             throw std::logic_error("Migration replay delete mismatch");
@@ -546,7 +693,10 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
             preparing_model = true;
             phase_started = prepare_started;
             if (!candidate->backend->prepare_for_reads(*candidate->index,
-                    [this] { return stop_requested(); })) throw MigrationStopped{};
+                    [this] {
+                        if (options_.scheduler) schedule_work(MigrationState::CatchingUp);
+                        return stop_requested();
+                    })) throw MigrationStopped{};
             {
                 std::lock_guard<std::mutex> gate(gate_);
                 status_.model_prepare_time += elapsed(prepare_started);

@@ -106,6 +106,7 @@ void write_performance_results(const std::string& path, const PerformanceResult&
     if (!r.options.compact_operation_csv) files[2] << meta_header << ',';
     files[2] << "OperationId,Client,Executions,ScheduledNs,DispatchNs,ActualStartNs,CompletionNs,MutationCompletionNs,SchedulerLatenessNs,QueueDelayNs,QueueWaitNs,ServiceLatencyNs,ResponseLatencyNs,NewKeyInsert,Overwrite,SuccessfulDelete,FailedDelete,ReinsertAfterDelete,LogicalMutationSequence,CapturedMigrationOrdinal";
     if (r.options.backend_comparison) files[2] << ",OperationKind";
+    if (r.options.scheduling_measurement) files[2] << ",HarnessWriterWaitNs,ForegroundIndexWaitNs";
     files[2] << '\n';
     for (const auto& s : r.samples) {
         if (!r.options.latency_sampling || !r.options.operation_csv || !s.latency_sampled) continue;
@@ -113,6 +114,10 @@ void write_performance_results(const std::string& path, const PerformanceResult&
             s.new_key_insert || s.overwrite || s.successful_delete || s.failed_delete ? cell(s.mutation_ns) : "",cell(s.dispatch_ns-s.scheduled_ns),cell(s.start_ns-s.scheduled_ns),cell(s.start_ns-s.dispatch_ns),cell(s.completion_ns-s.start_ns),cell(s.completion_ns-s.scheduled_ns),
             cell(s.new_key_insert),cell(s.overwrite),cell(s.successful_delete),cell(s.failed_delete),cell(s.reinsert),s.logical_mutation_sequence?cell(s.logical_mutation_sequence):"",s.captured_migration_ordinal?cell(s.captured_migration_ordinal):""};
         if (r.options.backend_comparison) fields.emplace_back(operation_kind(s));
+        if (r.options.scheduling_measurement) {
+            fields.push_back(cell(s.harness_writer_wait_ns));
+            fields.push_back(cell(s.foreground_index_wait_ns));
+        }
         if (r.options.compact_operation_csv) row(files[2], fields);
         else emit(files[2],r,std::move(fields));
     }
@@ -134,12 +139,14 @@ void write_performance_results(const std::string& path, const PerformanceResult&
     }
     files[4] << meta_header << ",MigrationOrdinal,StartObservedNs,TerminalObservedNs,State,Reason,SourceFamily,"
         << (r.options.followup_transitions || r.options.pressure_validation ? "MigrationTargetFamily" : "TargetFamily")
-        << ",SnapshotSequence,CandidateSequence,CutoverSequence,SourceSequence,FinalSequenceLag,MaximumObservedSequenceLag,CapturedMutations,ReplayedMutations,MaximumPendingEntries,PeakRetainedLogEntries,PeakRetainedLogEstimatedBytes,SnapshotNs,BuildNs,ActiveReplayNs,CatchupWallNs,ModelPrepareNs,GateWaitNs,CutoverNs,ReaderDrainNs,ReclamationNs,TemporaryStateClearNs,MigrationTotalNs,CandidatePgmRebuildCount,ReadyDwellNs,CancelledCandidateDestructionNs,ConstructionStrategy,ReadyObservedNs,PublicationObservedUpperBoundNs,PhysicalReplayOperations,CompressedBatches,DistinctKeysAcrossBatches,CoalescingNs,CancellationCleanupNs\n";
+        << ",SnapshotSequence,CandidateSequence,CutoverSequence,SourceSequence,FinalSequenceLag,MaximumObservedSequenceLag,CapturedMutations,ReplayedMutations,MaximumPendingEntries,PeakRetainedLogEntries,PeakRetainedLogEstimatedBytes,SnapshotNs,BuildNs,ActiveReplayNs,CatchupWallNs,ModelPrepareNs,GateWaitNs,CutoverNs,ReaderDrainNs,ReclamationNs,TemporaryStateClearNs,MigrationTotalNs,CandidatePgmRebuildCount,ReadyDwellNs,CancelledCandidateDestructionNs,ConstructionStrategy,ReadyObservedNs,PublicationObservedUpperBoundNs,PhysicalReplayOperations,CompressedBatches,DistinctKeysAcrossBatches,CoalescingNs,CancellationCleanupNs,SchedulerCheckpoints,SchedulerPacedCheckpoints,SchedulerPauseNs,SchedulerDecisionNs\n";
     for (const auto& m : r.migrations) {
         const auto& s = m.status;
         emit(files[4],r,{cell(m.generation),cell(m.start_observed_ns),cell(m.terminal_observed_ns),migration_state_name(s.state),s.reason,to_string(s.source),to_string(s.target),cell(s.snapshot_sequence),cell(s.candidate_sequence),cell(s.cutover_sequence),cell(s.source_sequence),cell(s.sequence_lag),cell(s.maximum_observed_sequence_lag),
             cell(s.captured_mutations),cell(s.replayed_mutations),cell(s.maximum_backlog),cell(s.log_peak_entries),cell(s.log_peak_estimated_bytes),cell(s.snapshot_time.count()),cell(s.build_time.count()),cell(s.replay_time.count()),s.catchup_wall_time ? cell(s.catchup_wall_time->count()) : "",s.target == IndexChoice::PGM ? cell(s.model_prepare_time.count()) : "",cell(s.cutover_lock_wait.count()),cell(s.cutover_time.count()),cell(s.reader_drain_time.count()),cell(s.reclamation_time.count()),cell(s.temporary_state_clear_time.count()),cell(s.total_time.count()),rebuild_count(s),"","",s.target==IndexChoice::PGM?"SortedBulkConstructionPlusPreparation":"IncrementalInsertConstruction",cell(m.ready_observed_ns),cell(m.publication_observed_ns),
-            cell(s.physical_replay_operations),cell(s.compressed_batches),r.options.migration.compress_detached_replay ? cell(s.distinct_keys_across_batches) : "",cell(s.coalescing_time.count()),s.state == MigrationState::Cancelled ? cell(s.cancellation_latency.count()) : ""});
+            cell(s.physical_replay_operations),cell(s.compressed_batches),r.options.migration.compress_detached_replay ? cell(s.distinct_keys_across_batches) : "",cell(s.coalescing_time.count()),s.state == MigrationState::Cancelled ? cell(s.cancellation_latency.count()) : "",
+            cell(s.scheduler_checkpoints),cell(s.scheduler_paced_checkpoints),cell(s.scheduler_pause_time.count()),
+            cell(s.scheduler_decision_time.count())});
     }
     files[5] << meta_header << ",ObservationNumber,WindowNumber,ActiveFamily,Recommendation,Action,Reason";
     if (r.options.followup_transitions) files[5] << ",ObservedMigrationState,ObservedMigrationTarget,ObservedCutoverCommitted";
@@ -183,6 +190,17 @@ void write_performance_results(const std::string& path, const PerformanceResult&
         }
         stream.flush();
         if (!stream) throw std::runtime_error("Cannot write workload drift telemetry");
+    }
+    if (r.options.scheduling_measurement) {
+        std::ofstream schedule(directory / "migration_scheduler.csv");
+        schedule << "ObservedNs,Stage,PendingLogical,SequenceLag,SampleCount,ForegroundP95Ns,TargetNs,WorkUnits,RequestedPauseUs,Reason\n";
+        for (const auto& [observed, d] : r.schedule_events)
+            row(schedule, {cell(observed), migration_state_name(d.stage), cell(d.pending), cell(d.sequence_lag),
+                           cell(d.sample_count), d.sample_count >= 16 ? cell(d.foreground_p95.count()) : "",
+                           cell(d.target.count()), cell(d.work_units), cell(d.requested_pause.count()),
+                           migration_scheduling_reason(d.reason)});
+        schedule.flush();
+        if (!schedule) throw std::runtime_error("Cannot write scheduling telemetry");
     }
     files[6] << meta_header << ",ApplyObservedNs,ObservedMigrationOrdinal,MutationSequence,LogicalMutationsCovered\n";
     for (const auto& event : r.replay_events) emit(files[6],r,{cell(event.time_ns),cell(event.generation),cell(event.sequence),cell(event.logical_count)});

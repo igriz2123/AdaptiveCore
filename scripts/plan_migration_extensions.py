@@ -47,7 +47,7 @@ def make_case(cell, spec, seed, arm, tier, study):
     if clients > 1:
         option["scalability"] = "true"
     if study == "scheduler":
-        option.update({"adaptive-schedule": str(arm in ("adaptive", "combined")).lower(), "latency-target-us": 250})
+        option.update({"adaptive-schedule": str(arm in ("adaptive", "combined")).lower(), "latency-target-us": 20})
         if cell == "reverse-phase":
             option["burst-arrivals"] = "true"
     return {"id": f"{cell}-{seed}-{tier}-{arm}", "cell": cell, "seed": seed, "arm": arm, "tier": tier,
@@ -58,7 +58,7 @@ def make_case(cell, spec, seed, arm, tier, study):
 
 def plan(study, stage, build, output, confirmation):
     executable = (build / "AdaptiveCoreResearchPilot.exe").resolve()
-    base = 12000 if study == "compression" else 12100
+    base = 12000 if study == "compression" else 12200
     seeds = range(base + 25, base + 45) if stage == "final" else range(base, base + 2)
     arms = ("original", "compressed") if study == "compression" else ("original", "compressed", "adaptive", "combined")
     cases = []
@@ -80,7 +80,11 @@ def plan(study, stage, build, output, confirmation):
                     cases.append(candidate)
     files = [p.relative_to(ROOT).as_posix() for p in (ROOT / "src").rglob("*") if p.is_file()]
     files += ["CMakeLists.txt", "tests/OnlineMigrationTests.cpp", "scripts/plan_migration_extensions.py",
-              "scripts/analyze_migration_extensions.py", "scripts/run_optional_study.py"]
+              "scripts/analyze_migration_extensions.py", "scripts/run_optional_study.py",
+              "tests/AdaptiveCoreDashboardTests.py", "README.md", "docs/ADAPTIVECORE_DEMO_GUIDE.md",
+              "docs/RESEARCH_ARTIFACTS_AND_REPRODUCIBILITY.md"]
+    if study == "scheduler":
+        files += ["demo/server.py", "demo/index.html", "demo/ui.css", "demo/ui.js"]
     sources = {p: digest(ROOT / p) for p in sorted(files)}
     budget = {"wall_seconds": 1700 if stage == "final" else 250, "raw_bytes": (1000 if stage == "final" else 160) * 2**20,
               "job_timeout_seconds": 12, "max_job_bytes": 12 * 2**20, "peak_working_set_bytes": 384 * 2**20}

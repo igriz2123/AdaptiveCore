@@ -129,6 +129,9 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
          (options.target == options.initial || options.manual_start_id == 0 || options.manual_start_id > trace.operations.size())))
         throw std::invalid_argument("Invalid performance configuration");
     if (options.arrival == ArrivalMode::Scheduled) scheduled_arrival_ns(trace.operations.size() - 1, options.offered_operations_per_second);
+    if ((options.migration.scheduler && !options.scheduling_measurement) ||
+        (options.burst_arrivals && options.arrival != ArrivalMode::Scheduled))
+        throw std::invalid_argument("Invalid adaptive scheduling measurement options");
     for (std::size_t i = 0; i < trace.operations.size(); ++i)
         if (trace.operations[i].id != i + 1) throw std::invalid_argument("Trace IDs must be contiguous");
 
@@ -140,6 +143,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     result.initial_entries = trace.initial_entries.size(); result.operations = trace.operations.size();
     result.samples.resize(result.operations); result.mutation_order.resize(result.operations);
     if (options.telemetry) result.replay_events.resize(result.operations);
+    if (options.migration.scheduler) result.schedule_events.reserve(8192);
     std::size_t journal_size = 0;
     std::atomic<std::size_t> replay_size{0};
     std::atomic<std::uint64_t> generation{0};
@@ -173,6 +177,14 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     std::uint64_t last_replay_sequence = 0; // Migration-worker callbacks only.
     if (options.backend == PerformanceBackend::Online) {
         auto migration = options.migration;
+        if (migration.scheduler) {
+            const auto original_schedule_hook = migration.on_schedule;
+            migration.on_schedule = [&, original_schedule_hook](const MigrationSchedulingDecision& decision) {
+                if (result.schedule_events.size() < 8192)
+                    result.schedule_events.emplace_back(since(origin), decision);
+                if (original_schedule_hook) original_schedule_hook(decision);
+            };
+        }
         const auto stage_hook = migration.on_stage;
         migration.on_stage = [&, stage_hook](MigrationState stage) {
             if (stage == MigrationState::Snapshotting) {
@@ -277,6 +289,9 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
             if (!online->start_migration(options.target)) throw std::runtime_error("Manual target rejected");
         }
         const auto invoke = [&](Index& index) {
+            std::chrono::nanoseconds wait{0};
+            std::optional<ForegroundWaitMeasurement> measure;
+            if (online && options.scheduling_measurement) measure.emplace(wait);
             switch (request.operation) {
             case OperationType::Insert:
                 if (online && options.scalability)
@@ -307,15 +322,26 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
                 if (!options.scalability) result.mutation_order[journal_size++] = position;
                 else if (!online) record.fixed_mutation_order = ++journal_size;
             }
+            if (measure) record.foreground_index_wait_ns = wait.count();
         };
+        const auto service_started = options.scheduling_measurement ? Clock::now() : Clock::time_point{};
         if (options.scalability) {
             if (online) invoke(*online);
             else if (write(request.operation)) { std::unique_lock<FixedAccess> lock(fixed_access); invoke(*native); }
             else { std::shared_lock<FixedAccess> lock(fixed_access); invoke(*native); }
         } else if (online) {
-            if (write(request.operation)) { std::lock_guard<std::mutex> lock(writer_mutex); invoke(*online); }
+            if (write(request.operation)) {
+                const auto wait_started = options.scheduling_measurement ? Clock::now() : Clock::time_point{};
+                std::lock_guard<std::mutex> lock(writer_mutex);
+                if (options.scheduling_measurement) record.harness_writer_wait_ns = since(wait_started);
+                invoke(*online);
+            }
             else invoke(*online);
         } else { std::lock_guard<std::mutex> lock(backend_mutex); invoke(*native); }
+        if (online && options.scheduling_measurement) {
+            const auto service = std::chrono::nanoseconds(since(service_started));
+            if (options.migration.scheduler) online->observe_foreground_service(service);
+        }
         if (controller) controller->observe(request.operation, request.key);
         if (options.latency_sampling) record.completion_ns = since(origin);
         if (options.latency_sampling && options.arrival != ArrivalMode::Scheduled && options.completion_only_timing && !record.latency_sampled)
@@ -380,7 +406,8 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         } else if (options.arrival == ArrivalMode::Scheduled) {
             for (std::size_t position = 0; position < result.operations && !stop.load(); ++position) {
                 auto& record = result.samples[position];
-                record.scheduled_ns = scheduled_arrival_ns(position, options.offered_operations_per_second);
+                const auto arrival_position = options.burst_arrivals ? position / 8 * 8 : position;
+                record.scheduled_ns = scheduled_arrival_ns(arrival_position, options.offered_operations_per_second);
                 scheduler.wait_until(origin + std::chrono::nanoseconds(record.scheduled_ns), &stop);
                 if (stop.load()) break;
                 if (online && options.scalability && position + 1 == options.manual_start_id &&

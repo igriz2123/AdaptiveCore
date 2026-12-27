@@ -2,6 +2,8 @@
 
 AdaptiveCore is a C++17 research and teaching prototype for adaptive indexing. It implements three individual indexes, an adaptive facade that selects among them from recent workload counts, reproducible workload generation, benchmarking, CSV reporting, and Python visualization.
 
+The online migration research prototype includes two independently opt-in extensions. Detached replay compression coalesces absolute effects by key and advances the logical watermark at complete batch boundaries. Latency-aware scheduling paces background work at cooperative checkpoints and gives priority to backlog and deadline pressure. Both options are available in the local demo. [Compression study](docs/MUTATION_LOG_COMPRESSION_RESULTS.md) · [Scheduler study](docs/LATENCY_AWARE_MIGRATION_RESULTS.md) · [Demo guide](docs/ADAPTIVECORE_DEMO_GUIDE.md)
+
 The project is intended for controlled experiments and education. It is not a production database.
 
 Resource measurements and isolated calibration runs are documented in

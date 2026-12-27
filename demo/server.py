@@ -76,8 +76,11 @@ def working_set_guard(process):
 
 
 def configuration(data, official):
-    if not isinstance(data, dict) or set(data) != set(FIELDS):
+    if not isinstance(data, dict) or not set(FIELDS) <= set(data) <= set(FIELDS) | {"compression", "latency_target_us"}:
         raise ValueError("Expected all demo controls")
+    data = {"compression": False, "latency_target_us": 0, **data}
+    if type(data["compression"]) is not bool or type(data["latency_target_us"]) is not int or not 0 <= data["latency_target_us"] <= 100000:
+        raise ValueError("Use boolean compression and a latency target from 0 to 100000 microseconds")
     families = {"bplus", "pgm", "official"} if official else {"bplus", "pgm"}
     for k in ("initial", "target"):
         if not isinstance(data[k], str) or data[k] not in families:
@@ -122,12 +125,15 @@ def history(index):
 def post_run(path, append):
     for filename, kind in (("performance_run.csv", "run"), ("performance_latency.csv", "latency"),
                            ("performance_migrations.csv", "migration"), ("decision_costs.csv", "decision"),
-                           ("drift_windows.csv", "drift"), ("research_workload.csv", "workload")):
+                           ("drift_windows.csv", "drift"), ("research_workload.csv", "workload"),
+                           ("migration_scheduler.csv", "scheduler-post")):
         file = path / filename
         if file.is_file():
             _, records = table(file, 4096)
             if kind == "decision":
                 records = [r for r in records if r.get("Action") == "1" and r.get("Selected") == "true"] + records[-4:]
+            if kind == "scheduler-post":
+                records = records[-8:]
             for record in records:
                 append({"type": kind, "post_run": True, "data": record})
 
@@ -197,7 +203,8 @@ class Demo:
                     commands.touch()
                     with self.lock:
                         self.commands = commands
-                    command = [str(self.executable), *[str(config[k]) for k in FIELDS[:-1]], str(commands)]
+                    command = [str(self.executable), *[str(config[k]) for k in FIELDS[:-1]], str(commands),
+                               str(int(config["compression"])), str(config["latency_target_us"])]
                 else:
                     writes, ranges = config["writes"] * 100, config["ranges"] * 100
                     ops = 2048
@@ -209,6 +216,10 @@ class Demo:
                                "--control", config["controller"]]
                     if config["controller"] != "legacy":
                         command += ["--cost-table", str(ROOT / "configs/three_cost_calibration.txt")]
+                    if config["compression"]:
+                        command += ["--compress-replay", "true"]
+                    if config["latency_target_us"]:
+                        command += ["--adaptive-schedule", "true", "--latency-target-us", str(config["latency_target_us"])]
                 with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                       text=True, encoding="utf-8", errors="replace",
                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:

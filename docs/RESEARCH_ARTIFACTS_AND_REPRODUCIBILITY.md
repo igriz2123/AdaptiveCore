@@ -20,6 +20,15 @@ The first inventory at source checkpoint `1d189c4657e8d75c68b70a15732f2c5828210b
 
 The inventory includes original evidence and its provenance. Intermediate figure review previews, duplicate analysis drafts, and build caches or objects outside the listed evidence and prior protected inventory are outside its scope. Copied study directories retain their relative layout. Repository-backed files and the Git bundle make the archive portable. The backup resides on the same local drive and covers accidental project-directory loss independent of the checkout.
 
+## Supplementary migration extensions
+
+These results extend the research prototype beyond the original First Review studies. Their checkpoint, executable hashes, raw and derived checksum indexes, seed schedules, and validation ledgers are recorded separately.
+
+| Study | Frozen manifest and report | Local evidence |
+|---|---|---|
+| Sequence-safe mutation-log compression | [Manifest](../configs/mutation_log_compression_study.json) · [Results](MUTATION_LOG_COMPRESSION_RESULTS.md) | [Preflight](../build/migration_extensions/compression_preflight) · [Final run](../build/migration_extensions/compression_final) · [Analysis](../build/migration_extensions/compression_analysis) |
+| Latency-aware scheduling with compression factorial | [Manifest](../configs/latency_migration_scheduler_study.json) · [Results](LATENCY_AWARE_MIGRATION_RESULTS.md) | [Preflight](../build/migration_extensions/scheduler_corrected_preflight) · [Final run](../build/migration_extensions/scheduler_corrected_final) · [Analysis](../build/migration_extensions/scheduler_corrected_analysis) |
+
 ## Build and dependencies
 
 - Windows PowerShell and Git. The recorded Release build uses MSYS2 MinGW-w64 GCC/G++ **15.2.0**, C++17, Ninja and CMake 3.20 or later for the documented presets. Inspect the archived CMake caches for the exact configuration. The benchmark and verification launchers used Python 3.11.9.

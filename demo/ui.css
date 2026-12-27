@@ -27,6 +27,7 @@ main { max-width: 1360px; margin: auto; padding: 22px 24px 36px; }
 .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
 label { display: block; font-size: .85rem; font-weight: 600; margin-bottom: 10px; }
 input, select { width: 100%; display: block; border: 1px solid #b7c9cc; border-radius: 6px; padding: 6px 7px; margin-top: 4px; background: #fafcfc; }
+input[type="checkbox"] { display: inline; width: auto; margin-right: 5px; }
 .actions { margin-top: 8px; }
 #error { color: #9a2922; margin-top: 8px; max-width: 40ch; }
 .stages { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; padding: 0; margin: 0 0 12px; }

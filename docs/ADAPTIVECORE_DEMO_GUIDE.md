@@ -17,6 +17,8 @@ Open [the dashboard](http://127.0.0.1:8765). On Windows the equivalent launcher 
 
 ## What the controls do
 
+**Compress detached replay** enables collapse of repeated writes inside a detached batch. The telemetry reports logical progress, physical retained records, physical replay calls and the fraction of calls avoided, when defined. Set **Scheduler target** above zero to enable adaptive pacing using available service samples. The dashboard displays the last observed scheduling reason and target. The two controls are independent.
+
 Choose the initial backend, a manual target, 256–4,096 initial entries, one or four clients, and write/range percentages. The rest of the workload is point lookup. Use one client for controller trials. The manual workload assigns disjoint key sets per client. Range probes in the live demo use single-key inclusive intervals so each client can verify its replies independently, and final verification compares the entire ordered map. Real clock timings in this mode describe the demonstration.
 
 **Migrate** requests a real manual transition. After a successful run, requesting another migration sends the index back to the original family. **Reverse workload** switches the active manual foreground mix to the complementary write proportion while keeping the range fraction fixed. **Cancel migration** is available before publication while the sampler observes an in-flight candidate. Fast attempts may publish between samples, so use the cancellation preset to make the decision window visible. **Stop** ends the foreground run and asks the live child to settle and clean up. A stopped scheduled child can exit before producing post-run metrics.

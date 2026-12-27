@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="354" viewBox="0 0 900 354" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="24" y="33" text-anchor="start" font-family="Arial,sans-serif" font-size="21" fill="#172636">Foreground response p99 (ms)</text>
+<path d="M 494.6143750273887 52 V 299" stroke="#697685" stroke-dasharray="4 4"/>
+<text x="338" y="73" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">hot (n=20)</text>
+<path d="M 494.5345728098696 68 H 494.7408626279165" stroke="#146669" stroke-width="3"/>
+<circle cx="494.639052091219" cy="68" r="5" fill="#146669"/>
+<text x="338" y="112" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">uniform (n=20)</text>
+<path d="M 494.62299895526144 107 H 494.8399062027928" stroke="#146669" stroke-width="3"/>
+<circle cx="494.731222766197" cy="107" r="5" fill="#146669"/>
+<text x="338" y="151" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">reverse-phase (n=18)</text>
+<path d="M 385.6551724137931 146 H 526.6864099035556" stroke="#146669" stroke-width="3"/>
+<circle cx="455.5253057041858" cy="146" r="5" fill="#146669"/>
+<text x="338" y="190" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">reads (n=20)</text>
+<path d="M 486.74084014117955 185 H 501.16260042354924" stroke="#146669" stroke-width="3"/>
+<circle cx="494.4198436460997" cy="185" r="5" fill="#146669"/>
+<text x="338" y="229" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">concurrent (n=14)</text>
+<path d="M 537.1651977659577 224 H 806.3448275862067" stroke="#146669" stroke-width="3"/>
+<circle cx="664.947369646406" cy="224" r="5" fill="#146669"/>
+<text x="338" y="268" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">construction-pressure (n=20)</text>
+<path d="M 494.4266812492027 263 H 494.7678723495218" stroke="#146669" stroke-width="3"/>
+<circle cx="494.6008087808551" cy="263" r="5" fill="#146669"/>
+<text x="352.0" y="317" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-23.2</text>
+<text x="449.6" y="317" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-7.33</text>
+<text x="547.2" y="317" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">8.57</text>
+<text x="644.8000000000001" y="317" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">24.5</text>
+<text x="742.4000000000001" y="317" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">40.4</text>
+<text x="840.0" y="317" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">56.3</text>
+<text x="596.0" y="342" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#172636">adaptive minus original, paired 95% interval</text>
+</svg>

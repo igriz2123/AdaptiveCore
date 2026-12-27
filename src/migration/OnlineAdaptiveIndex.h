@@ -4,6 +4,7 @@
 #include "../index/Index.h"
 
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -17,6 +18,35 @@
 enum class MigrationState {
     Idle, Snapshotting, Building, CatchingUp, ReadyToCutover,
     CuttingOver, DrainingOldReaders, Completed, Cancelled, Failed
+};
+
+struct MigrationSchedulingOptions {
+    std::chrono::nanoseconds latency_target{250000};
+    std::chrono::microseconds pause{100};
+};
+
+enum class MigrationSchedulingReason { InsufficientSamples, Normal, Latency, Backlog, Deadline };
+const char* migration_scheduling_reason(MigrationSchedulingReason reason);
+
+// Thread-local instrumentation scope for one foreground index call.
+class ForegroundWaitMeasurement {
+public:
+    explicit ForegroundWaitMeasurement(std::chrono::nanoseconds& wait);
+    ~ForegroundWaitMeasurement();
+    ForegroundWaitMeasurement(const ForegroundWaitMeasurement&) = delete;
+    ForegroundWaitMeasurement& operator=(const ForegroundWaitMeasurement&) = delete;
+
+private:
+    std::chrono::nanoseconds* previous_;
+};
+
+struct MigrationSchedulingDecision {
+    MigrationState stage;
+    std::uint64_t sequence_lag;
+    std::size_t pending, sample_count, work_units;
+    std::chrono::nanoseconds foreground_p95, target;
+    std::chrono::microseconds requested_pause;
+    MigrationSchedulingReason reason;
 };
 
 const char* migration_state_name(MigrationState state);
@@ -45,6 +75,8 @@ struct OnlineMigrationOptions {
     bool compress_detached_replay = false;
     // Optional fault/coordination hook before a compressed physical application.
     std::function<void(int)> on_before_compressed_apply;
+    std::optional<MigrationSchedulingOptions> scheduler;
+    std::function<void(const MigrationSchedulingDecision&)> on_schedule;
 };
 
 struct OnlineMigrationStatus {
@@ -62,6 +94,8 @@ struct OnlineMigrationStatus {
     std::size_t compressed_batches = 0;
     std::size_t distinct_keys_across_batches = 0;
     std::chrono::nanoseconds coalescing_time{0};
+    std::size_t scheduler_checkpoints = 0, scheduler_paced_checkpoints = 0;
+    std::chrono::nanoseconds scheduler_pause_time{0}, scheduler_decision_time{0};
     std::size_t pending_mutations = 0;
     std::size_t maximum_backlog = 0;
     std::size_t replay_rounds = 0;
@@ -143,6 +177,7 @@ public:
     IndexChoice current_choice() const;
     std::uint64_t mutation_sequence() const;
     OnlineMigrationStatus migration_status() const;
+    void observe_foreground_service(std::chrono::nanoseconds service);
 
 private:
     struct Mutation {
@@ -160,6 +195,7 @@ private:
     void require_healthy() const;
     bool stop_requested();
     void check_stop();
+    void schedule_work(MigrationState stage);
     void observe(MigrationState state);
     void run_migration(IndexChoice target) noexcept;
     void finish(MigrationState state, std::string reason,
@@ -188,5 +224,11 @@ private:
     std::chrono::steady_clock::time_point started_;
     std::chrono::steady_clock::time_point deadline_;
     std::optional<std::chrono::steady_clock::time_point> cancellation_requested_at_;
+    std::mutex scheduling_samples_mutex_;
+    std::array<std::chrono::nanoseconds, 64> scheduling_samples_{};
+    std::size_t scheduling_sample_count_ = 0;
+    std::chrono::steady_clock::time_point last_sample_at_{};
+    std::size_t scheduler_units_ = 0;
+    bool scheduler_throttled_ = false;
     std::thread worker_;
 };
