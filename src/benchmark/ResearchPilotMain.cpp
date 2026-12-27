@@ -98,7 +98,7 @@ MigrationCostOptions load_costs(const std::string& path) {
 int main(int argc,char* argv[]) {
     try {
         std::map<std::string,std::string> args;
-        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability","phases","control","cost-table","horizon-ops","temporary-budget","minimum-net-ns","controller-window","persistent-windows","cooldown-windows","switch-key-at","compact-operations","drift-enter-bps","drift-exit-bps","drift-confirm-windows","detect-only"};
+        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability","phases","control","cost-table","horizon-ops","temporary-budget","minimum-net-ns","controller-window","persistent-windows","cooldown-windows","switch-key-at","compact-operations","drift-enter-bps","drift-exit-bps","drift-confirm-windows","detect-only","compress-replay","replay-batch"};
         for(int i=1;i<argc;++i) {
             std::string key=argv[i];
             if(key=="--help") {std::cout<<"ResearchPilot: --output FRESH_DIRECTORY --initial-size N --operations N --clients 1|4 --rate R --reads-bps N --ranges-bps N --inserts-bps N --overwrites-bps N --deletes-bps N --failed-deletes-bps N --value-bytes N --seed N --profile latency|convergence|full|bare --sample-stride N --initial bplus|pgm --reversal snapshot|build|early-replay|late-replay|ready --cancel true|false\n";return 0;}
@@ -173,6 +173,8 @@ int main(int argc,char* argv[]) {
         o.pressure_validation=boolean("pressure-validation",false);
         o.backend_comparison = boolean("backend-comparison", false);
         o.compact_operation_csv = boolean("compact-operations", false);
+        o.migration.compress_detached_replay = boolean("compress-replay", false);
+        o.migration.replay_batch_size = number("replay-batch", 64);
         o.scalability = scalability;
         o.checked_replies = boolean("checked-replies", false);
         o.followup_transitions = o.backend_comparison;

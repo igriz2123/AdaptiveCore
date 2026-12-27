@@ -369,6 +369,7 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
     bool replaying = false;
     std::optional<Clock::time_point> catchup_started;
     std::size_t partial_replayed = 0;
+    std::size_t partial_physical = 0;
     const auto record_partial = [&] {
         std::lock_guard<std::mutex> gate(gate_);
         status_.candidate_entries = candidate ? candidate->index->size() : 0;
@@ -378,6 +379,7 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
             status_.replay_time += elapsed(phase_started);
             status_.replayed_mutations += partial_replayed;
             status_.candidate_sequence += partial_replayed;
+            status_.physical_replay_operations += partial_physical;
             ++status_.replay_rounds;
         }
         else if (timed_phase == MigrationState::Snapshotting) status_.snapshot_time = elapsed(phase_started);
@@ -477,18 +479,53 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                 phase_started = replay_started;
                 replaying = true;
                 partial_replayed = 0;
-                for (const auto& mutation : batch) {
+                partial_physical = 0;
+                if (options_.compress_detached_replay) {
+                    const auto coalescing_started = Clock::now();
+                    std::map<int, std::uint64_t> last;
+                    auto expected = candidate_sequence;
+                    for (const auto& mutation : batch) {
+                        check_stop();
+                        if (mutation.sequence != ++expected)
+                            throw std::logic_error("Non-contiguous compressed replay interval");
+                        last[mutation.key] = mutation.sequence;
+                    }
+                    {
+                        std::lock_guard<std::mutex> gate(gate_);
+                        status_.coalescing_time += elapsed(coalescing_started);
+                        status_.distinct_keys_across_batches += last.size();
+                    }
+                    for (const auto& mutation : batch) {
+                        check_stop();
+                        if (last.at(mutation.key) != mutation.sequence) continue;
+                        if (options_.on_before_compressed_apply) options_.on_before_compressed_apply(mutation.key);
+                        check_stop();
+                        if (mutation.value) candidate->index->insert(mutation.key, *mutation.value);
+                        // A terminal delete can represent a batch-internal insert/delete
+                        // pair for a key absent at the start of the interval.
+                        else candidate->index->erase(mutation.key);
+                        ++partial_physical;
+                    }
                     check_stop();
-                    if (mutation.sequence != candidate_sequence + 1)
-                        throw std::logic_error("Non-contiguous migration replay");
-                    if (mutation.value) candidate->index->insert(mutation.key, *mutation.value);
-                    else if (!candidate->index->erase(mutation.key))
-                        throw std::logic_error("Migration replay delete mismatch");
-                    candidate_sequence = mutation.sequence;
+                    candidate_sequence = expected;
+                    partial_replayed = batch.size();
                     applied_candidate_sequence_.store(candidate_sequence);
-                    ++partial_replayed;
-                    if (options_.on_replay_progress)
-                        options_.on_replay_progress(candidate_sequence, batch.size() - partial_replayed);
+                    if (options_.on_replay_progress) options_.on_replay_progress(candidate_sequence, 0);
+                } else {
+                    for (const auto& mutation : batch) {
+                        check_stop();
+                        if (mutation.sequence != candidate_sequence + 1)
+                            throw std::logic_error("Non-contiguous migration replay");
+                        if (mutation.value) candidate->index->insert(mutation.key, *mutation.value);
+                        else if (!candidate->index->erase(mutation.key))
+                            throw std::logic_error("Migration replay delete mismatch");
+                        candidate_sequence = mutation.sequence;
+                        applied_candidate_sequence_.store(candidate_sequence);
+                        ++partial_replayed;
+                        ++partial_physical;
+                        if (options_.on_replay_progress)
+                            options_.on_replay_progress(candidate_sequence, batch.size() - partial_replayed);
+                    }
                 }
                 replaying = false;
                 const auto batch_entries = batch.size();
@@ -497,6 +534,8 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                     std::lock_guard<std::mutex> gate(gate_);
                     status_.candidate_sequence = candidate_sequence;
                     status_.replayed_mutations += batch_entries;
+                    status_.physical_replay_operations += partial_physical;
+                    if (options_.compress_detached_replay) ++status_.compressed_batches;
                     status_.log_current_entries -= batch_entries;
                     status_.log_current_estimated_bytes -= batch_estimated_bytes;
                     ++status_.replay_rounds;

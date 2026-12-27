@@ -41,6 +41,10 @@ struct OnlineMigrationOptions {
     // Foreground-side hook after value preparation, immediately before admission.
     // All other hooks run on the worker.
     std::function<void()> on_before_insert_gate;
+    // Apply the terminal effect per key in each detached contiguous batch.
+    bool compress_detached_replay = false;
+    // Optional fault/coordination hook before a compressed physical application.
+    std::function<void(int)> on_before_compressed_apply;
 };
 
 struct OnlineMigrationStatus {
@@ -54,6 +58,10 @@ struct OnlineMigrationStatus {
     std::size_t candidate_entries = 0;
     std::size_t captured_mutations = 0;
     std::size_t replayed_mutations = 0;
+    std::size_t physical_replay_operations = 0;
+    std::size_t compressed_batches = 0;
+    std::size_t distinct_keys_across_batches = 0;
+    std::chrono::nanoseconds coalescing_time{0};
     std::size_t pending_mutations = 0;
     std::size_t maximum_backlog = 0;
     std::size_t replay_rounds = 0;

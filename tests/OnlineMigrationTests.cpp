@@ -1,5 +1,6 @@
 #include "TestCheck.h"
 #include "../src/migration/OnlineAdaptiveIndex.h"
+#include "../src/migration/MigrationBackend.h"
 #include "../src/index/PGMIndex.h"
 
 #include <condition_variable>
@@ -662,7 +663,73 @@ void test_deterministic_cutover_write_order() {
     }
 }
 
+void test_compressed_replay() {
+    const IndexChoice families[]{IndexChoice::BPlusTree, IndexChoice::PGM, IndexChoice::OfficialDynamicPGM};
+    for (const auto source : families) for (const auto target : families) {
+        if (source == target || !migration_backend_available(source) || !migration_backend_available(target)) continue;
+        for (int outcome = 0; outcome < 3; ++outcome) {
+            Pause building, applying;
+            const auto pauses = [&](MigrationState stage) {
+                if (stage == MigrationState::Building) building.stop();
+            };
+            int physical = 0;
+            OnlineMigrationOptions options;
+            options.compress_detached_replay = true;
+            options.on_stage = pauses;
+            options.on_before_compressed_apply = [&](int) {
+                if (++physical != 2) return;
+                applying.stop();
+                if (outcome == 2) throw std::runtime_error("injected compressed replay failure");
+            };
+            OnlineAdaptiveIndex index(source, options);
+            index.insert(1, "old");
+            index.insert(3, "erase");
+            index.insert(5, "remove and reinsert");
+            const auto boundary = index.mutation_sequence();
+            CHECK(index.start_migration(target));
+            building.wait();
+            index.insert(1, "a");
+            index.insert(2, "temporary");
+            index.insert(1, "b");
+            CHECK(index.erase(2));
+            CHECK(index.erase(3));
+            CHECK(index.erase(5));
+            index.insert(5, "reinserted");
+            index.insert(4, "distinct");
+            building.resume();
+            applying.wait();
+            const auto during = index.migration_status();
+            CHECK(during.candidate_sequence == boundary && during.replayed_mutations == 0);
+            CHECK(during.in_flight_replay_unapplied == 8 && index.current_choice() == source);
+            std::thread writer([&] { index.insert(1, "newer"); index.insert(2, "newer-again"); });
+            writer.join();
+            CHECK(index.migration_status().pending_mutations == 2);
+            if (outcome == 1) CHECK(index.cancel_migration());
+            applying.resume();
+            CHECK(index.wait_for_migration(5s));
+            const auto first = index.migration_status();
+            CHECK(first.log_current_entries == 0 && !first.retired_generation_present);
+            if (outcome == 0) {
+                CHECK(first.state == MigrationState::Completed && first.old_index_reclaimed);
+                CHECK(first.replayed_mutations == 10 && first.physical_replay_operations == 7);
+                CHECK(first.cutover_sequence == boundary + 10 && first.compressed_batches == 2);
+            } else {
+                CHECK(first.state == (outcome == 1 ? MigrationState::Cancelled : MigrationState::Failed));
+                CHECK(index.current_choice() == source && !first.cutover_committed);
+                CHECK(first.physical_replay_operations == 1 && first.candidate_sequence == boundary);
+                CHECK(index.start_migration(target));
+                CHECK(index.wait_for_migration(5s));
+                CHECK(index.migration_status().state == MigrationState::Completed);
+                CHECK(index.migration_status().physical_replay_operations == 0);
+            }
+            CHECK(index.current_choice() == target);
+            check_contents(index, {{1,"newer"}, {2,"newer-again"}, {4,"distinct"}, {5,"reinserted"}});
+        }
+    }
+}
+
 int main() {
+    test_compressed_replay();
     test_bidirectional_replay();
     test_snapshot_preserves_unscanned_values();
     test_ready_boundary_writes();

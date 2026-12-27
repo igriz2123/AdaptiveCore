@@ -51,7 +51,11 @@ struct PerformanceOperation {
     // Classification is assigned by post-run ordered journal replay.
     bool new_key_insert = false, overwrite = false, successful_delete = false, failed_delete = false, reinsert = false;
 };
-struct PerformanceReplay { std::int64_t time_ns = 0; std::uint64_t generation = 0, sequence = 0; };
+struct PerformanceReplay {
+    std::int64_t time_ns = 0;
+    std::uint64_t generation = 0, sequence = 0;
+    std::size_t logical_count = 1;
+};
 struct PerformanceStatusSample {
     std::int64_t nominal_end_ns = 0, read_start_ns = 0, read_end_ns = 0;
     std::uint64_t generation = 0;

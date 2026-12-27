@@ -170,6 +170,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         }
     };
     const auto init_started = Clock::now();
+    std::uint64_t last_replay_sequence = 0; // Migration-worker callbacks only.
     if (options.backend == PerformanceBackend::Online) {
         auto migration = options.migration;
         const auto stage_hook = migration.on_stage;
@@ -177,6 +178,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
             if (stage == MigrationState::Snapshotting) {
                 build_checkpoint_entries.store(0, std::memory_order_relaxed);
                 const auto status = online->migration_status();
+                last_replay_sequence = status.snapshot_sequence;
                 const auto ordinal = ++generation;
                 std::lock_guard<std::mutex> lock(event_mutex);
                 result.migrations.push_back({ordinal, since(origin), 0, status, 0, 0, {}});
@@ -204,7 +206,9 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
             if (options.telemetry) {
                 const auto position = replay_size.load();
                 if (position >= result.replay_events.size()) throw std::logic_error("Replay telemetry capacity exceeded");
-                result.replay_events[position] = {since(origin), generation.load(), sequence};
+                result.replay_events[position] = {since(origin), generation.load(), sequence,
+                                                  static_cast<std::size_t>(sequence - last_replay_sequence)};
+                last_replay_sequence = sequence;
                 replay_size.store(position + 1);
             }
             if (replay_hook) replay_hook(sequence, remaining);
@@ -540,7 +544,7 @@ std::vector<PerformanceWindow> build_performance_windows(const PerformanceResult
             w.captured_source_mutations += r.captured_migration_ordinal != 0;
         }
     }
-    for (const auto& replay : result.replay_events) ++bucket(replay.time_ns).replayed;
+    for (const auto& replay : result.replay_events) bucket(replay.time_ns).replayed += replay.logical_count;
     for (const auto& sample : result.observations) {
         if (sample.read_end_ns >= 0) {
             auto& w = bucket(sample.read_end_ns);

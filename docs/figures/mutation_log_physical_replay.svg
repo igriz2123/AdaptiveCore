@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="432" viewBox="0 0 900 432" role="img">
+<rect width="100%" height="100%" fill="white"/>
+<text x="24" y="33" text-anchor="start" font-family="Arial,sans-serif" font-size="21" fill="#172636">Physical candidate replay calls</text>
+<path d="M 804.5912302659749 52 V 377" stroke="#697685" stroke-dasharray="4 4"/>
+<text x="338" y="73" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">hot (n=20)</text>
+<path d="M 737.7190610723783 68 H 744.639559830119" stroke="#146669" stroke-width="3"/>
+<circle cx="741.2436511734388" cy="68" r="5" fill="#146669"/>
+<text x="338" y="112" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">uniform (n=20)</text>
+<path d="M 795.4073263516827 107 H 797.0518858898233" stroke="#146669" stroke-width="3"/>
+<circle cx="796.240285078793" cy="107" r="5" fill="#146669"/>
+<text x="338" y="151" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">reverse-phase (n=20)</text>
+<path d="M 791.8619122824443 146 H 793.9549880582597" stroke="#146669" stroke-width="3"/>
+<circle cx="792.9298080864319" cy="146" r="5" fill="#146669"/>
+<text x="338" y="190" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">reads (n=20)</text>
+<path d="M 804.5912302659749 185 H 804.6980198463737" stroke="#146669" stroke-width="3"/>
+<circle cx="804.6339460981344" cy="185" r="5" fill="#146669"/>
+<text x="338" y="229" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">distinct-insert (n=20)</text>
+<path d="M 803.5019765459076 224 H 806.107642307637" stroke="#146669" stroke-width="3"/>
+<circle cx="804.9115990071712" cy="224" r="5" fill="#146669"/>
+<text x="338" y="268" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">delete (n=19)</text>
+<path d="M 802.6802588272606 263 H 806.344827586207" stroke="#146669" stroke-width="3"/>
+<circle cx="804.4563381644186" cy="263" r="5" fill="#146669"/>
+<text x="338" y="307" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">reinsert (n=20)</text>
+<path d="M 385.6551724137931 302 H 397.68021311459387" stroke="#146669" stroke-width="3"/>
+<circle cx="391.6145649479451" cy="302" r="5" fill="#146669"/>
+<text x="338" y="346" text-anchor="end" font-family="Arial,sans-serif" font-size="13" fill="#172636">construction-pressure (n=20)</text>
+<path d="M 804.5912302659749 341 H 804.5912302659749" stroke="#146669" stroke-width="3"/>
+<circle cx="804.5912302659749" cy="341" r="5" fill="#146669"/>
+<text x="352.0" y="395" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-1.06e+03</text>
+<text x="449.6" y="395" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-831</text>
+<text x="547.2" y="395" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-603</text>
+<text x="644.8" y="395" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-374</text>
+<text x="742.4000000000001" y="395" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">-146</text>
+<text x="840.0" y="395" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#172636">82.9</text>
+<text x="596.0" y="420" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#172636">compressed minus original, paired 95% interval</text>
+</svg>
