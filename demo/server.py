@@ -90,7 +90,7 @@ def configuration(data, official):
             raise ValueError(f"{k} must be an integer from {lo} to {hi}")
     if data["clients"] not in (1, 4) or data["size"] % data["clients"] or data["writes"] + data["ranges"] > 100:
         raise ValueError("Use 1 or 4 clients, even key ownership and percentages totaling at most 100")
-    if data["controller"] not in ("manual", "legacy", "cost", "cost-three", "drift") or data["mode"] not in ("manual", "migrate", "cancel"):
+    if data["controller"] not in ("manual", "legacy", "cost", "cost-three", "drift", "admission") or data["mode"] not in ("manual", "migrate", "cancel"):
         raise ValueError("Unsupported controller or demonstration mode")
     if data["mode"] != "manual" and (data["initial"] == data["target"] or data["controller"] != "manual"):
         raise ValueError("Scheduled manual demonstrations need distinct backends and manual control")
@@ -126,7 +126,7 @@ def post_run(path, append):
     for filename, kind in (("performance_run.csv", "run"), ("performance_latency.csv", "latency"),
                            ("performance_migrations.csv", "migration"), ("decision_costs.csv", "decision"),
                            ("drift_windows.csv", "drift"), ("research_workload.csv", "workload"),
-                           ("migration_scheduler.csv", "scheduler-post")):
+                           ("migration_scheduler.csv", "scheduler-post"), ("migration_admission.csv", "admission")):
         file = path / filename
         if file.is_file():
             _, records = table(file, 4096)
@@ -134,6 +134,8 @@ def post_run(path, append):
                 records = [r for r in records if r.get("Action") == "1" and r.get("Selected") == "true"] + records[-4:]
             if kind == "scheduler-post":
                 records = records[-8:]
+            if kind == "admission":
+                records = records[-12:]
             for record in records:
                 append({"type": kind, "post_run": True, "data": record})
 
@@ -216,6 +218,9 @@ class Demo:
                                "--control", config["controller"]]
                     if config["controller"] != "legacy":
                         command += ["--cost-table", str(ROOT / "configs/three_cost_calibration.txt")]
+                    if config["controller"] == "admission":
+                        command += ["--admission-table", str(ROOT / "configs/admission_calibration.txt"),
+                                    "--memory-observations", "true"]
                     if config["compression"]:
                         command += ["--compress-replay", "true"]
                     if config["latency_target_us"]:

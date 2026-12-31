@@ -56,21 +56,29 @@ private:
 };
 
 thread_local std::chrono::nanoseconds* measured_wait = nullptr;
+thread_local ForegroundLockTimes* split_wait = nullptr;
 
-std::unique_lock<std::mutex> foreground_lock(std::mutex& mutex) {
+std::unique_lock<std::mutex> foreground_lock(std::mutex& mutex, bool gate = false) {
     if (!measured_wait) return std::unique_lock<std::mutex>(mutex);
     const auto began = Clock::now();
     std::unique_lock<std::mutex> lock(mutex);
-    *measured_wait += elapsed(began);
+    const auto wait = elapsed(began);
+    *measured_wait += wait;
+    if (split_wait) (gate ? split_wait->gate : split_wait->generation) += wait;
     return lock;
 }
 }
 
-ForegroundWaitMeasurement::ForegroundWaitMeasurement(std::chrono::nanoseconds& wait) : previous_(measured_wait) {
+ForegroundWaitMeasurement::ForegroundWaitMeasurement(std::chrono::nanoseconds& wait, ForegroundLockTimes* split)
+    : previous_(measured_wait), previous_split_(split_wait) {
     measured_wait = &wait;
+    split_wait = split;
 }
 
-ForegroundWaitMeasurement::~ForegroundWaitMeasurement() { measured_wait = previous_; }
+ForegroundWaitMeasurement::~ForegroundWaitMeasurement() {
+    measured_wait = previous_;
+    split_wait = previous_split_;
+}
 
 struct OnlineAdaptiveIndex::Generation {
     IndexChoice choice;
@@ -178,7 +186,7 @@ void OnlineAdaptiveIndex::require_healthy() const {
     if (poisoned_) throw std::runtime_error("Foreground index mutation failed; instance is fail-closed");
 }
 OnlineAdaptiveIndex::ReadLease OnlineAdaptiveIndex::acquire_read() const {
-    auto lock = foreground_lock(gate_);
+    auto lock = foreground_lock(gate_, true);
     require_healthy();
     return ReadLease(active_);
 }
@@ -243,7 +251,7 @@ void OnlineAdaptiveIndex::insert(int key, const std::string& value) {
 std::uint64_t OnlineAdaptiveIndex::insert_sequenced(int key, const std::string& value) {
     std::string prepared(value);
     if (options_.on_before_insert_gate) options_.on_before_insert_gate();
-    auto gate = foreground_lock(gate_);
+    auto gate = foreground_lock(gate_, true);
     require_healthy();
     if (sequence_ == std::numeric_limits<std::uint64_t>::max())
         throw std::overflow_error("Mutation sequence exhausted");
@@ -268,6 +276,11 @@ std::uint64_t OnlineAdaptiveIndex::insert_sequenced(int key, const std::string& 
         cancel_.store(true);
         throw;
     }
+    if (options_.observe_memory_components) {
+        if (added) canonical_logical_bytes_ += sizeof(decltype(canonical_)::value_type);
+        else canonical_logical_bytes_ -= existing->second.size();
+        canonical_logical_bytes_ += prepared.size();
+    }
     if (!added) existing->second = std::move(prepared);
     ++sequence_;
     if (queued) {
@@ -283,7 +296,7 @@ bool OnlineAdaptiveIndex::erase(int key) {
     return erase_sequenced(key).has_value();
 }
 std::optional<std::uint64_t> OnlineAdaptiveIndex::erase_sequenced(int key) {
-    auto gate = foreground_lock(gate_);
+    auto gate = foreground_lock(gate_, true);
     require_healthy();
     const auto existing = canonical_.find(key);
     if (existing == canonical_.end()) return std::nullopt;
@@ -301,6 +314,8 @@ std::optional<std::uint64_t> OnlineAdaptiveIndex::erase_sequenced(int key) {
         cancel_.store(true);
         throw;
     }
+    if (options_.observe_memory_components)
+        canonical_logical_bytes_ -= sizeof(decltype(canonical_)::value_type) + existing->second.size();
     canonical_.erase(existing);
     ++sequence_;
     if (queued) {
@@ -379,6 +394,7 @@ OnlineMigrationStatus OnlineAdaptiveIndex::migration_status() const {
         result.in_flight_replay_unapplied = static_cast<std::size_t>(result.sequence_lag - result.pending_mutations);
     result.preserved_value_entries = snapshot_values_.size();
     result.preserved_value_estimated_bytes = preserved_estimated_bytes_;
+    if (options_.observe_memory_components) result.canonical_estimated_logical_bytes = canonical_logical_bytes_;
     return result;
 }
 bool OnlineAdaptiveIndex::stop_requested() {
@@ -500,6 +516,7 @@ void OnlineAdaptiveIndex::finish(MigrationState state, std::string reason, Clock
         status_.state = state;
         status_.temporary_state_clear_time = elapsed(clear_started);
         status_.log_current_entries = status_.log_current_estimated_bytes = 0;
+        if (options_.observe_memory_components) status_.retained_snapshot_estimated_logical_bytes = 0;
         if (!reason.empty()) status_.reason = std::move(reason);
         status_.total_time = elapsed(started);
         if (cancellation_requested_at_)
@@ -579,6 +596,8 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                 std::lock_guard<std::mutex> gate(gate_);
                 status_.snapshot_entries = snapshot.size();
                 status_.snapshot_estimated_logical_bytes += batch_logical_bytes;
+                if (options_.observe_memory_components)
+                    status_.retained_snapshot_estimated_logical_bytes = status_.snapshot_estimated_logical_bytes;
             }
             if (options_.on_snapshot_batch) options_.on_snapshot_batch(snapshot.size());
             if (options_.scheduler) schedule_work(MigrationState::Snapshotting);
@@ -605,6 +624,7 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
         std::vector<Entry>{}.swap(snapshot);
         {
             std::lock_guard<std::mutex> gate(gate_);
+            if (options_.observe_memory_components) status_.retained_snapshot_estimated_logical_bytes = 0;
             status_.build_time = elapsed(build_started);
             status_.candidate_entries = candidate->index->size();
         }

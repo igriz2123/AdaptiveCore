@@ -107,6 +107,7 @@ void write_performance_results(const std::string& path, const PerformanceResult&
     files[2] << "OperationId,Client,Executions,ScheduledNs,DispatchNs,ActualStartNs,CompletionNs,MutationCompletionNs,SchedulerLatenessNs,QueueDelayNs,QueueWaitNs,ServiceLatencyNs,ResponseLatencyNs,NewKeyInsert,Overwrite,SuccessfulDelete,FailedDelete,ReinsertAfterDelete,LogicalMutationSequence,CapturedMigrationOrdinal";
     if (r.options.backend_comparison) files[2] << ",OperationKind";
     if (r.options.scheduling_measurement) files[2] << ",HarnessWriterWaitNs,ForegroundIndexWaitNs";
+    if (r.options.memory_observations) files[2] << ",AdmissionGateWaitNs,GenerationLockWaitNs";
     files[2] << '\n';
     for (const auto& s : r.samples) {
         if (!r.options.latency_sampling || !r.options.operation_csv || !s.latency_sampled) continue;
@@ -117,6 +118,10 @@ void write_performance_results(const std::string& path, const PerformanceResult&
         if (r.options.scheduling_measurement) {
             fields.push_back(cell(s.harness_writer_wait_ns));
             fields.push_back(cell(s.foreground_index_wait_ns));
+        }
+        if (r.options.memory_observations) {
+            fields.push_back(s.foreground_lock_times ? cell(s.foreground_lock_times->gate.count()) : "");
+            fields.push_back(s.foreground_lock_times ? cell(s.foreground_lock_times->generation.count()) : "");
         }
         if (r.options.compact_operation_csv) row(files[2], fields);
         else emit(files[2],r,std::move(fields));
@@ -194,12 +199,13 @@ void write_performance_results(const std::string& path, const PerformanceResult&
     }
     if (r.options.controller.admission) {
         std::ofstream stream(directory / "migration_admission.csv");
-        stream << "Observation,Source,Target,Outcome,SuccessfulMutationsPerSecond,SnapshotNs,BuildNs,PreparationNs,PendingLogical,ProjectedPreReplay,ProjectedPeak,EstimatedBytes,NetNs,PersistentWindows,HorizonOperations,Selected,Action\n";
+        stream << "Observation,Source,Target,Outcome,SuccessfulMutationsPerSecond,SnapshotNs,BuildNs,PreparationNs,PendingLogical,ProjectedPreReplay,ProjectedPeak,EstimatedBytes,NetNs,PersistentWindows,HorizonOperations,Selected,Action,BudgetBytes\n";
         for (const auto& d : r.decisions) for (const auto& [target, a] : d.admissions)
             row(stream, {cell(d.operation_number), to_string(d.active_family), to_string(target), admission_outcome_name(a.outcome),
                          cell(a.observed_mutations_per_second), cell(a.snapshot_ns), cell(a.construction_ns), cell(a.preparation_ns),
                          cell(a.pending), cell(a.projected_pending), cell(a.projected_peak_pending), cell(a.temporary_bytes),
-                         cell(a.net_ns), cell(a.persistence), cell(a.horizon), cell(d.selected == target), cell(static_cast<int>(d.action))});
+                         cell(a.net_ns), cell(a.persistence), cell(a.horizon), cell(d.selected == target), cell(static_cast<int>(d.action)),
+                         cell(r.options.controller.admission->memory_budget_bytes)});
         stream.flush();
         if (!stream) throw std::runtime_error("Cannot write admission telemetry");
     }
@@ -234,6 +240,21 @@ void write_performance_results(const std::string& path, const PerformanceResult&
         emit(files[7],r,{cell(p.nominal_end_ns),cell(p.read_start_ns),cell(p.read_end_ns),cell(p.generation),migration_state_name(s.state),cell(s.source_sequence),cell(s.candidate_sequence),cell(s.sequence_lag),cell(s.pending_mutations),cell(s.in_flight_replay_unapplied),cell(s.cutover_committed),cell(s.retired_generation_present),cell(p.active_mutation_sequence)});
     }
     for (auto& f : files) { f.flush(); if (!f) throw std::runtime_error("Performance CSV write failed"); }
+    if (r.options.memory_observations) {
+        std::ofstream components(directory / "migration_components.csv");
+        components << "ObservationNs,Stage,CanonicalLogicalBytes,SnapshotRetainedLogicalBytes,PreservedLogicalBytes,"
+                      "PendingEstimatedBytes,DetachedEstimatedBytes,EducationalModelBytes,CandidateEntries,RetiredGenerationPresent\n";
+        for (const auto& p : r.observations) {
+            const auto& s = p.status;
+            row(components, {cell(p.read_end_ns), migration_state_name(s.state), cell(s.canonical_estimated_logical_bytes),
+                cell(s.retained_snapshot_estimated_logical_bytes), cell(s.preserved_value_estimated_bytes),
+                cell(s.log_current_estimated_bytes - s.in_flight_replay_estimated_bytes),
+                cell(s.in_flight_replay_estimated_bytes), cell(s.candidate_pgm_model_bytes),
+                cell(s.candidate_entries), cell(s.retired_generation_present)});
+        }
+        components.flush();
+        if (!components) throw std::runtime_error("Cannot write migration memory observations");
+    }
     if (r.options.pressure_validation) {
         std::ofstream proof(directory / "pressure_validation.csv");
         proof << "TraceFingerprint,FinalActiveFamily,State,CutoverCommitted,OldIndexReclaimed,RetiredGenerationPresent,"

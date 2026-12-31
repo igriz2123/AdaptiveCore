@@ -42,6 +42,7 @@ def configure(study, case, arm):
     if study == "memory":
         opts["memory-observations"] = "true"
         opts["latency-target-us"] = 20
+        opts["scalability"] = "true"
     return case
 
 

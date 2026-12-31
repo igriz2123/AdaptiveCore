@@ -816,7 +816,24 @@ void test_scheduler_controls() {
     }
 }
 
+void test_memory_observations() {
+    OnlineMigrationOptions options;
+    options.observe_memory_components = true;
+    OnlineAdaptiveIndex index(IndexChoice::BPlusTree, options);
+    std::chrono::nanoseconds wait{0};
+    ForegroundLockTimes split;
+    ForegroundWaitMeasurement measurement(wait, &split);
+    index.insert(1, "one");
+    const auto first = index.migration_status().canonical_estimated_logical_bytes;
+    CHECK(first && *first > 3);
+    index.insert(1, "longer");
+    CHECK(index.migration_status().canonical_estimated_logical_bytes == *first + 3);
+    CHECK(index.erase(1) && index.migration_status().canonical_estimated_logical_bytes == 0);
+    CHECK(wait == split.gate + split.generation);
+}
+
 int main() {
+    test_memory_observations();
     test_scheduler_controls();
     test_selective_replay();
     test_adaptive_scheduling();

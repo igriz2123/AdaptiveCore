@@ -294,7 +294,9 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         const auto invoke = [&](Index& index) {
             std::chrono::nanoseconds wait{0};
             std::optional<ForegroundWaitMeasurement> measure;
-            if (online && options.scheduling_measurement) measure.emplace(wait);
+            if (online && options.memory_observations) record.foreground_lock_times.emplace();
+            if (online && (options.scheduling_measurement || options.memory_observations))
+                measure.emplace(wait, record.foreground_lock_times ? &*record.foreground_lock_times : nullptr);
             switch (request.operation) {
             case OperationType::Insert:
                 if (online && options.scalability)

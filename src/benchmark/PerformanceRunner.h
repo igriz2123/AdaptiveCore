@@ -27,6 +27,7 @@ struct PerformanceOptions {
     bool compact_operation_csv = false;
     bool burst_arrivals = false;
     bool scheduling_measurement = false;
+    bool memory_observations = false;
     std::chrono::nanoseconds scheduling_latency_target{250000};
     bool followup_transitions = false;
     bool pressure_validation = false;
@@ -51,6 +52,7 @@ struct PerformanceOperation {
     bool latency_sampled = true;
     std::optional<std::int64_t> harness_writer_wait_ns;
     std::optional<std::int64_t> foreground_index_wait_ns;
+    std::optional<ForegroundLockTimes> foreground_lock_times;
     std::uint64_t logical_mutation_sequence=0, captured_migration_ordinal=0;
     std::uint64_t fixed_mutation_order=0;
     // Classification is assigned by post-run ordered journal replay.

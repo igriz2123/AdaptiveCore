@@ -1,4 +1,4 @@
-"""Produce directional stage/contension summaries or seed-paired ablation tables."""
+"""Produce directional stage and contention summaries or seed-paired ablation tables."""
 import argparse
 from collections import defaultdict
 import json
@@ -15,7 +15,7 @@ def analyze(raw, out):
     out.mkdir(exist_ok=False)
     validity, data = [], []
     numeric = ("SnapshotNs", "BuildNs", "ModelPrepareNs", "ActiveReplayNs", "CatchupWallNs", "CutoverNs",
-               "ReaderDrainNs", "ReclamationNs", "MigrationTotalNs", "PhysicalReplayOperations", "ReplayedMutations",
+               "GateWaitNs", "ReaderDrainNs", "ReclamationNs", "MigrationTotalNs", "PhysicalReplayOperations", "ReplayedMutations",
                "MaximumPendingEntries", "MaximumObservedSequenceLag", "PeakRetainedLogEstimatedBytes", "CoalescingNs",
                "CompressionEstimationNs", "SelectiveCompressedBatches", "SchedulerPauseNs", "SchedulerDecisionNs")
     for i, case in enumerate(spec["cases"]):
