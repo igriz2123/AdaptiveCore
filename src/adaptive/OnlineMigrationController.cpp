@@ -17,6 +17,7 @@ OnlineMigrationController::OnlineMigrationController(OnlineAdaptiveIndex& index,
     : index_(index), options_(std::move(options)), analyzer_(options_.window_size) {
     if (options_.persistence_windows == 0)
         throw std::invalid_argument("Preference persistence must be at least one window");
+    if (options_.admission && !options_.cost) throw std::invalid_argument("Admission requires a benefit model");
     if (options_.drift) {
         if (!options_.cost || options_.drift->minimum_operations > options_.window_size)
             throw std::invalid_argument("Drift control requires cost estimates and a sufficient window");
@@ -46,14 +47,33 @@ void OnlineMigrationController::observe(OperationType operation, int key) {
     observe_request(operation, key);
 }
 
-void OnlineMigrationController::observe_request(OperationType operation, const std::optional<int>& key) {
+void OnlineMigrationController::observe(OperationType operation, int key, bool mutation_succeeded) {
+    observe_request(operation, key, mutation_succeeded);
+}
+
+void OnlineMigrationController::observe_request(OperationType operation, const std::optional<int>& key,
+                                               std::optional<bool> mutation_succeeded) {
     std::lock_guard<std::mutex> lock(mutex_);
     ++operations_;
     // Counts only: no per-key map allocation or per-request event logging.
     if (drift_ && key) analyzer_.record(operation, *key);
     else analyzer_.record(operation);
+    if (options_.admission && mutation_succeeded.has_value()) {
+        ++known_;
+        successful_ += *mutation_succeeded;
+    }
     if (!analyzer_.window_complete()) return;
     const auto workload = analyzer_.snapshot();
+    if (options_.admission) {
+        const auto now = std::chrono::steady_clock::now();
+        mutation_rate_.reset();
+        if (window_start_ && known_ == workload.total_operations) {
+            const auto seconds = std::chrono::duration<double>(now - *window_start_).count();
+            if (seconds > 0) mutation_rate_ = successful_ / seconds;
+        }
+        window_start_ = now;
+        successful_ = known_ = 0;
+    }
     analyzer_.reset_window();
     ++windows_;
     decide(workload);
@@ -222,7 +242,16 @@ void OnlineMigrationController::decide_cost(OnlineControllerDecision& event, con
         return;
     }
     for (const auto& score : event.scores) {
-        if (!score.eligible) continue;
+        if (options_.admission) {
+            auto admission = assess_admission(*options_.admission, active, score.target, *event.observed_entries,
+                status.pending_mutations, mutation_rate_, score.net_ns, cost.minimum_net_ns, cost_persistence_,
+                cost.horizon_operations);
+            // Preserve explicit cost-model vetoes such as insufficient replay capacity.
+            if (admission.outcome == AdmissionOutcome::Admit && !score.eligible)
+                admission.outcome = AdmissionOutcome::Defer;
+            event.admissions.emplace_back(score.target, admission);
+            if (admission.outcome != AdmissionOutcome::Admit) continue;
+        } else if (!score.eligible) continue;
         if (!best || *score.net_ns > *best->net_ns) best = &score;
     }
     if (!best) {
@@ -238,10 +267,12 @@ void OnlineMigrationController::decide_cost(OnlineControllerDecision& event, con
         cost_persistence_ = 1;
     } else if (cost_persistence_ < options_.persistence_windows) ++cost_persistence_;
     if (cost_persistence_ < options_.persistence_windows) {
+        for (auto& item : event.admissions) if (item.first == *event.selected) item.second.outcome = AdmissionOutcome::Defer;
         event.reason = "cost preference persistence not met";
         return;
     }
     if (last_action_window_ && windows_ - *last_action_window_ < options_.cooldown_windows) {
+        for (auto& item : event.admissions) if (item.first == *event.selected) item.second.outcome = AdmissionOutcome::Defer;
         event.action = OnlineMigrationAction::SuppressedByCooldown;
         event.reason = "start cooldown not elapsed";
         return;

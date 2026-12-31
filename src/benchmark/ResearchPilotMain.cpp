@@ -56,6 +56,32 @@ void detect_trace(const WorkloadTrace& trace, WorkloadDriftOptions options, std:
     }
 }
 
+MigrationAdmissionOptions load_admission(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) throw std::invalid_argument("Cannot open admission calibration table");
+    MigrationAdmissionOptions result;
+    const auto backend = [](const std::string& label) {
+        if (label == "bplus") return IndexChoice::BPlusTree;
+        if (label == "pgm") return IndexChoice::PGM;
+        if (label == "official") return IndexChoice::OfficialDynamicPGM;
+        throw std::invalid_argument("Unknown admission backend");
+    };
+    for (std::string line; std::getline(file, line);) {
+        std::istringstream row(line);
+        std::string source, target;
+        if (!(row >> source) || source.front() == '#') continue;
+        AdmissionEstimate estimate{};
+        if (!(row >> target >> estimate.entries >> estimate.snapshot_ns >> estimate.construction_ns >>
+              estimate.preparation_ns >> estimate.temporary_bytes_per_entry))
+            throw std::invalid_argument("Invalid admission calibration row");
+        estimate.source = backend(source);
+        estimate.target = backend(target);
+        result.estimates.push_back(estimate);
+        if (row >> source) throw std::invalid_argument("Unexpected admission calibration column");
+    }
+    return result;
+}
+
 MigrationCostOptions load_costs(const std::string& path) {
     std::ifstream file(path);
     if (!file) throw std::invalid_argument("Cannot open calibrated cost table");
@@ -98,7 +124,7 @@ MigrationCostOptions load_costs(const std::string& path) {
 int main(int argc,char* argv[]) {
     try {
         std::map<std::string,std::string> args;
-        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability","phases","control","cost-table","horizon-ops","temporary-budget","minimum-net-ns","controller-window","persistent-windows","cooldown-windows","switch-key-at","compact-operations","drift-enter-bps","drift-exit-bps","drift-confirm-windows","detect-only","compress-replay","replay-batch","adaptive-schedule","latency-target-us","burst-arrivals"};
+        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability","phases","control","cost-table","horizon-ops","temporary-budget","minimum-net-ns","controller-window","persistent-windows","cooldown-windows","switch-key-at","compact-operations","drift-enter-bps","drift-exit-bps","drift-confirm-windows","detect-only","compress-replay","replay-batch","adaptive-schedule","latency-target-us","burst-arrivals","admission-table"};
         for(int i=1;i<argc;++i) {
             std::string key=argv[i];
             if(key=="--help") {std::cout<<"ResearchPilot: --output FRESH_DIRECTORY --initial-size N --operations N --clients 1|4 --rate R --reads-bps N --ranges-bps N --inserts-bps N --overwrites-bps N --deletes-bps N --failed-deletes-bps N --value-bytes N --seed N --profile latency|convergence|full|bare --sample-stride N --initial bplus|pgm --reversal snapshot|build|early-replay|late-replay|ready --cancel true|false\n";return 0;}
@@ -203,10 +229,11 @@ int main(int argc,char* argv[]) {
         o.migration.maximum_pending_mutations=number("maximum-pending",4096);o.migration.migration_timeout=std::chrono::milliseconds(number("deadline-ms",30000));o.settle_timeout=std::chrono::milliseconds(number("settle-ms",5000));
         const auto control = get("control", "manual");
         if (control == "legacy" || control == "controller") o.control = PerformanceControl::Controller;
-        else if (control == "cost" || control == "cost-three" || control == "drift") {
+        else if (control == "cost" || control == "cost-three" || control == "drift" || control == "admission") {
             const bool drift = control == "drift";
+            const bool admission = control == "admission";
             const bool three = control != "cost";
-            o.control = drift ? PerformanceControl::DriftAware : three ? PerformanceControl::CostAwareThree : PerformanceControl::CostAware;
+            o.control = admission ? PerformanceControl::FeasibilityAware : drift ? PerformanceControl::DriftAware : three ? PerformanceControl::CostAwareThree : PerformanceControl::CostAware;
             if (drift) o.controller.drift = detector;
             o.controller.cost = load_costs(get("cost-table", ""));
             auto& cost = *o.controller.cost;
@@ -214,6 +241,11 @@ int main(int argc,char* argv[]) {
             cost.request_rate = s.offered_ops_per_second;
             cost.horizon_operations = number("horizon-ops", 4096);
             cost.temporary_budget_bytes = number("temporary-budget", 32 * 1024 * 1024);
+            if (admission) {
+                o.controller.admission = load_admission(get("admission-table", ""));
+                o.controller.admission->pending_limit = o.migration.maximum_pending_mutations;
+                o.controller.admission->memory_budget_bytes = cost.temporary_budget_bytes;
+            }
             cost.minimum_net_ns = number("minimum-net-ns", 100000);
             cost.max_pending_mutations = o.migration.maximum_pending_mutations;
             cost.migration_budget_ns = std::min<double>(cost.migration_budget_ns,

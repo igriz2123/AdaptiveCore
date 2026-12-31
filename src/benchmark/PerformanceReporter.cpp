@@ -179,6 +179,17 @@ void write_performance_results(const std::string& path, const PerformanceResult&
         costs.flush();
         if (!costs) throw std::runtime_error("Cannot write cost decisions");
     }
+    if (r.options.controller.admission) {
+        std::ofstream stream(directory / "migration_admission.csv");
+        stream << "Observation,Source,Target,Outcome,SuccessfulMutationsPerSecond,SnapshotNs,BuildNs,PreparationNs,PendingLogical,ProjectedPreReplay,ProjectedPeak,EstimatedBytes,NetNs,PersistentWindows,HorizonOperations,Selected,Action\n";
+        for (const auto& d : r.decisions) for (const auto& [target, a] : d.admissions)
+            row(stream, {cell(d.operation_number), to_string(d.active_family), to_string(target), admission_outcome_name(a.outcome),
+                         cell(a.observed_mutations_per_second), cell(a.snapshot_ns), cell(a.construction_ns), cell(a.preparation_ns),
+                         cell(a.pending), cell(a.projected_pending), cell(a.projected_peak_pending), cell(a.temporary_bytes),
+                         cell(a.net_ns), cell(a.persistence), cell(a.horizon), cell(d.selected == target), cell(static_cast<int>(d.action))});
+        stream.flush();
+        if (!stream) throw std::runtime_error("Cannot write admission telemetry");
+    }
     if (r.options.controller.drift) {
         std::ofstream stream(directory / "drift_windows.csv");
         stream << "Observation,Ready,Pending,Confirmed,Regime,Distance,MixDistance,SkewDistance,RepeatedKeyFraction,ComputeNs\n";

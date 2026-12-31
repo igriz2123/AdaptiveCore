@@ -609,7 +609,25 @@ void test_concurrent_observations() {
     CHECK(index.migration_status().state == MigrationState::Idle);
 }
 
+void test_feasibility_admission() {
+    MigrationAdmissionOptions policy;
+    policy.estimates.push_back({IndexChoice::BPlusTree, IndexChoice::PGM, 1000, 20e6, 80e6, 10e6, 1024});
+    const auto assess = [&](std::optional<double> rate, std::optional<double> benefit) {
+        return assess_admission(policy, IndexChoice::BPlusTree, IndexChoice::PGM, 1000, 0, rate,
+                                benefit, 100, 2, 4096);
+    };
+    CHECK(assess({}, 200).outcome == AdmissionOutcome::InsufficientEvidence);
+    CHECK(assess(1000, {}).outcome == AdmissionOutcome::InsufficientEvidence);
+    CHECK(assess(1000, 0).outcome == AdmissionOutcome::InsufficientBenefit);
+    CHECK(assess(40000, 200).outcome == AdmissionOutcome::BacklogRisk);
+    CHECK(assess(1000, 200).projected_pending == 150);
+    CHECK(assess(1000, 200).outcome == AdmissionOutcome::Admit);
+    policy.memory_budget_bytes = 1000;
+    CHECK(assess(1000, 200).outcome == AdmissionOutcome::MemoryRisk);
+}
+
 int main() {
+    test_feasibility_admission();
     test_workload_drift();
     test_drift_controller();
     test_cost_model();

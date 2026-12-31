@@ -29,6 +29,7 @@ struct OnlineControllerOptions {
     bool workload_reversal_cancellation = true;
     std::optional<MigrationCostOptions> cost;
     std::optional<WorkloadDriftOptions> drift;
+    std::optional<MigrationAdmissionOptions> admission;
 };
 
 struct OnlineControllerDecision {
@@ -49,6 +50,7 @@ struct OnlineControllerDecision {
     std::int64_t observed_ns = 0;
     std::optional<WorkloadDriftSignal> drift;
     std::optional<std::int64_t> drift_compute_ns;
+    std::vector<std::pair<IndexChoice, MigrationAdmissionDecision>> admissions;
 };
 
 // Optional control-plane companion, not an Index or a migration implementation.
@@ -60,6 +62,7 @@ public:
                                        OnlineControllerOptions options = {});
     void observe(OperationType operation);
     void observe(OperationType operation, int key);
+    void observe(OperationType operation, int key, bool mutation_succeeded);
     WorkloadSnapshot current_window() const;
     std::vector<OnlineControllerDecision> decision_events() const;
 
@@ -69,7 +72,7 @@ public:
 
 private:
     void decide(const WorkloadSnapshot& workload);
-    void observe_request(OperationType operation, const std::optional<int>& key);
+    void observe_request(OperationType operation, const std::optional<int>& key, std::optional<bool> mutation_succeeded = {});
     void decide_cost(OnlineControllerDecision&, const OnlineMigrationStatus&);
 
     OnlineAdaptiveIndex& index_;
@@ -85,5 +88,8 @@ private:
     bool cancellation_requested_ = false;
     std::optional<IndexChoice> cost_previous_;
     std::size_t cost_persistence_ = 0;
+    std::size_t successful_ = 0, known_ = 0;
+    std::optional<std::chrono::steady_clock::time_point> window_start_;
+    std::optional<double> mutation_rate_;
     std::vector<OnlineControllerDecision> events_;
 };

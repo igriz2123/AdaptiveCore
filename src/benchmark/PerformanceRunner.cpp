@@ -68,6 +68,7 @@ const char* performance_control_name(PerformanceControl c) {
     if (c == PerformanceControl::CostAware) return "CostAware";
     if (c == PerformanceControl::CostAwareThree) return "CostAwareThree";
     if (c == PerformanceControl::DriftAware) return "DriftAware";
+    if (c == PerformanceControl::FeasibilityAware) return "FeasibilityAware";
     return c == PerformanceControl::Manual ? "ManualTarget" : c == PerformanceControl::Controller
         ? "ControllerCancellationEnabled" : "ControllerReversalCancellationDisabled";
 }
@@ -88,7 +89,8 @@ bool performance_latency_sample_selected(std::size_t id, std::uint32_t seed, std
 
 PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceOptions& options) {
     const bool drift = options.control == PerformanceControl::DriftAware;
-    const bool cost_three = options.control == PerformanceControl::CostAwareThree || drift;
+    const bool admission = options.control == PerformanceControl::FeasibilityAware;
+    const bool cost_three = options.control == PerformanceControl::CostAwareThree || drift || admission;
     const bool cost_mode = options.control == PerformanceControl::CostAware || cost_three;
     const bool official = options.backend == PerformanceBackend::OfficialDynamicPGM ||
         options.initial == IndexChoice::OfficialDynamicPGM ||
@@ -113,6 +115,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         (cost_mode != options.controller.cost.has_value()) ||
         (cost_mode && options.controller.cost->include_official != cost_three) ||
         (options.controller.drift.has_value() != drift) ||
+        (options.controller.admission.has_value() != admission) ||
         (options.backend != PerformanceBackend::Online && options.control != PerformanceControl::Manual))
         throw std::invalid_argument("Invalid backend/arrival/control mode combination");
     if (options.pressure_validation && (options.control != PerformanceControl::Manual ||
@@ -342,7 +345,11 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
             const auto service = std::chrono::nanoseconds(since(service_started));
             if (options.migration.scheduler) online->observe_foreground_service(service);
         }
-        if (controller) controller->observe(request.operation, request.key);
+        if (controller) {
+            if (admission) controller->observe(request.operation, request.key, request.operation == OperationType::Insert ||
+                                             (request.operation == OperationType::Delete && record.delete_succeeded));
+            else controller->observe(request.operation, request.key);
+        }
         if (options.latency_sampling) record.completion_ns = since(origin);
         if (options.latency_sampling && options.arrival != ArrivalMode::Scheduled && options.completion_only_timing && !record.latency_sampled)
             record.scheduled_ns = record.dispatch_ns = record.completion_ns; // No independent arrival in closed loop.

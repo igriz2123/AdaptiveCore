@@ -29,6 +29,34 @@ struct TransitionEstimate {
     std::size_t entries;
 };
 
+struct AdmissionEstimate {
+    IndexChoice source, target;
+    std::size_t entries;
+    double snapshot_ns, construction_ns, preparation_ns, temporary_bytes_per_entry;
+};
+
+struct MigrationAdmissionOptions {
+    std::vector<AdmissionEstimate> estimates;
+    double burst_multiplier = 1.5;
+    std::size_t pending_limit = 4096;
+    double memory_budget_bytes = 32 * 1024 * 1024;
+    double estimated_bytes_per_mutation = 192;
+};
+
+enum class AdmissionOutcome { Admit, Defer, BacklogRisk, MemoryRisk, InsufficientBenefit, InsufficientEvidence };
+const char* admission_outcome_name(AdmissionOutcome outcome);
+
+struct MigrationAdmissionDecision {
+    AdmissionOutcome outcome = AdmissionOutcome::InsufficientEvidence;
+    std::optional<double> observed_mutations_per_second, projected_pending, projected_peak_pending, temporary_bytes;
+    std::optional<double> snapshot_ns, construction_ns, preparation_ns, net_ns;
+    std::size_t pending = 0, persistence = 0, horizon = 0;
+};
+
+MigrationAdmissionDecision assess_admission(const MigrationAdmissionOptions&, IndexChoice source, IndexChoice target,
+    std::size_t entries, std::size_t pending, std::optional<double> success_rate, std::optional<double> net_ns,
+    double minimum_net_ns, std::size_t persistence, std::size_t horizon);
+
 struct MigrationCostOptions {
     std::vector<ServiceEstimate> service;
     std::vector<TransitionEstimate> transitions;

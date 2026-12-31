@@ -16,6 +16,56 @@ std::array<std::size_t, 4> counts(const WorkloadSnapshot& w) {
 }
 }
 
+const char* admission_outcome_name(AdmissionOutcome outcome) {
+    switch (outcome) {
+    case AdmissionOutcome::Admit: return "admit";
+    case AdmissionOutcome::Defer: return "defer";
+    case AdmissionOutcome::BacklogRisk: return "backlog risk";
+    case AdmissionOutcome::MemoryRisk: return "memory risk";
+    case AdmissionOutcome::InsufficientBenefit: return "insufficient benefit";
+    case AdmissionOutcome::InsufficientEvidence: return "insufficient evidence";
+    }
+    return "unknown";
+}
+
+MigrationAdmissionDecision assess_admission(const MigrationAdmissionOptions& policy, IndexChoice source, IndexChoice target,
+    std::size_t entries, std::size_t pending, std::optional<double> success_rate, std::optional<double> net_ns,
+    double minimum_net_ns, std::size_t persistence, std::size_t horizon) {
+    MigrationAdmissionDecision decision;
+    decision.observed_mutations_per_second = success_rate;
+    decision.net_ns = net_ns;
+    decision.pending = pending;
+    decision.persistence = persistence;
+    decision.horizon = horizon;
+    const AdmissionEstimate* edge = nullptr;
+    for (const auto& estimate : policy.estimates) {
+        if (estimate.source != source || estimate.target != target || !size_in_range(entries, estimate.entries)) continue;
+        if (!edge || std::abs(std::log(double(entries) / estimate.entries)) <
+                     std::abs(std::log(double(entries) / edge->entries))) edge = &estimate;
+    }
+    if (!edge || !success_rate || !finite_nonnegative(*success_rate) ||
+        !std::isfinite(policy.burst_multiplier) || policy.burst_multiplier < 1 ||
+        !policy.pending_limit || !finite_nonnegative(policy.memory_budget_bytes) ||
+        !finite_nonnegative(policy.estimated_bytes_per_mutation) || !finite_nonnegative(edge->snapshot_ns) ||
+        !finite_nonnegative(edge->construction_ns) || !finite_nonnegative(edge->preparation_ns) ||
+        !finite_nonnegative(edge->temporary_bytes_per_entry)) return decision;
+    const auto scale = double(entries) / edge->entries;
+    decision.snapshot_ns = edge->snapshot_ns * scale;
+    decision.construction_ns = edge->construction_ns * scale;
+    decision.preparation_ns = edge->preparation_ns * scale;
+    const auto rate = *success_rate * policy.burst_multiplier / 1e9;
+    decision.projected_pending = pending + rate * (*decision.snapshot_ns + *decision.construction_ns);
+    decision.projected_peak_pending = std::max(*decision.projected_pending, pending + rate * *decision.preparation_ns);
+    decision.temporary_bytes = edge->temporary_bytes_per_entry * entries +
+                               policy.estimated_bytes_per_mutation * *decision.projected_peak_pending;
+    if (!std::isfinite(*decision.projected_peak_pending) || !std::isfinite(*decision.temporary_bytes)) return decision;
+    if (*decision.projected_peak_pending >= policy.pending_limit) decision.outcome = AdmissionOutcome::BacklogRisk;
+    else if (*decision.temporary_bytes > policy.memory_budget_bytes) decision.outcome = AdmissionOutcome::MemoryRisk;
+    else if (net_ns && std::isfinite(*net_ns) && finite_nonnegative(minimum_net_ns))
+        decision.outcome = *net_ns > minimum_net_ns ? AdmissionOutcome::Admit : AdmissionOutcome::InsufficientBenefit;
+    return decision;
+}
+
 std::optional<double> forecast_service(const MigrationCostOptions& o, IndexChoice family,
                                        const WorkloadSnapshot& w, std::size_t entries, bool pessimistic) {
     if (!w.total_operations || w.total_operations < o.minimum_window_operations) return {};
