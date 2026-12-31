@@ -800,7 +800,24 @@ void test_selective_replay() {
     }
 }
 
+void test_scheduler_controls() {
+    for (auto mode : {MigrationSchedulingMode::MeasureOnly, MigrationSchedulingMode::FixedBudget}) {
+        OnlineMigrationOptions options;
+        options.scheduler.emplace();
+        options.scheduler->mode = mode;
+        OnlineAdaptiveIndex index(IndexChoice::PGM, options);
+        for (int key = 0; key < 1024; ++key) index.insert(key, "seed");
+        CHECK(index.start_migration(IndexChoice::BPlusTree));
+        CHECK(index.wait_for_migration(5s));
+        const auto status = index.migration_status();
+        CHECK(status.scheduler_checkpoints >= 8 && status.state == MigrationState::Completed);
+        CHECK((status.scheduler_paced_checkpoints > 0) == (mode == MigrationSchedulingMode::FixedBudget));
+        CHECK(status.cutover_sequence == 1024 && index.find(1023) == "seed");
+    }
+}
+
 int main() {
+    test_scheduler_controls();
     test_selective_replay();
     test_adaptive_scheduling();
     test_compressed_replay();

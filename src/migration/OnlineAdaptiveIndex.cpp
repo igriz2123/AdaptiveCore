@@ -105,6 +105,7 @@ const char* migration_scheduling_reason(MigrationSchedulingReason reason) {
     case MigrationSchedulingReason::Latency: return "foreground latency pressure";
     case MigrationSchedulingReason::Backlog: return "logical backlog pressure";
     case MigrationSchedulingReason::Deadline: return "migration deadline approaching";
+    case MigrationSchedulingReason::FixedBudget: return "fixed background budget";
     }
     return "unknown";
 }
@@ -407,6 +408,8 @@ void OnlineAdaptiveIndex::schedule_work(MigrationState stage) {
     constexpr std::size_t budget = 32;
     if (!options_.scheduler || ++scheduler_units_ < budget) return;
     scheduler_units_ = 0;
+    const auto mode = options_.scheduler->mode;
+    if (mode == MigrationSchedulingMode::FixedBudget) ++fixed_budget_checkpoints_;
     const auto began = Clock::now();
     MigrationSchedulingDecision decision{};
     decision.stage = stage;
@@ -442,7 +445,15 @@ void OnlineAdaptiveIndex::schedule_work(MigrationState stage) {
         else if (decision.foreground_p95 <= decision.target * .8) scheduler_throttled_ = false;
         decision.reason = scheduler_throttled_ ? MigrationSchedulingReason::Latency : MigrationSchedulingReason::Normal;
     }
-    if (decision.reason == MigrationSchedulingReason::Latency && !cancel_.load() && !shutdown_.load())
+    const bool resource_pressure = decision.reason == MigrationSchedulingReason::Backlog ||
+                                   decision.reason == MigrationSchedulingReason::Deadline;
+    if (mode == MigrationSchedulingMode::FixedBudget && fixed_budget_checkpoints_ == 8) {
+        fixed_budget_checkpoints_ = 0;
+        if (!resource_pressure) decision.reason = MigrationSchedulingReason::FixedBudget;
+    }
+    const bool pace = (mode == MigrationSchedulingMode::Adaptive && decision.reason == MigrationSchedulingReason::Latency) ||
+                      decision.reason == MigrationSchedulingReason::FixedBudget;
+    if (pace && !cancel_.load() && !shutdown_.load())
         decision.requested_pause = options_.scheduler->pause;
     const auto decision_ns = elapsed(began);
     std::chrono::nanoseconds pause_elapsed{0};
@@ -509,6 +520,7 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
     std::size_t partial_replayed = 0;
     std::size_t partial_physical = 0;
     scheduler_units_ = 0;
+    fixed_budget_checkpoints_ = 0;
     scheduler_throttled_ = false;
     const auto record_partial = [&] {
         std::lock_guard<std::mutex> gate(gate_);

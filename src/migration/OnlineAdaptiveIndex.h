@@ -20,12 +20,15 @@ enum class MigrationState {
     CuttingOver, DrainingOldReaders, Completed, Cancelled, Failed
 };
 
+enum class MigrationSchedulingMode { Adaptive, MeasureOnly, FixedBudget };
+
 struct MigrationSchedulingOptions {
     std::chrono::nanoseconds latency_target{250000};
     std::chrono::microseconds pause{100};
+    MigrationSchedulingMode mode = MigrationSchedulingMode::Adaptive;
 };
 
-enum class MigrationSchedulingReason { InsufficientSamples, Normal, Latency, Backlog, Deadline };
+enum class MigrationSchedulingReason { InsufficientSamples, Normal, Latency, Backlog, Deadline, FixedBudget };
 const char* migration_scheduling_reason(MigrationSchedulingReason reason);
 
 // Thread-local instrumentation scope for one foreground index call.
@@ -232,6 +235,7 @@ private:
     std::size_t scheduling_sample_count_ = 0;
     std::chrono::steady_clock::time_point last_sample_at_{};
     std::size_t scheduler_units_ = 0;
+    std::size_t fixed_budget_checkpoints_ = 0;
     bool scheduler_throttled_ = false;
     std::thread worker_;
 };
