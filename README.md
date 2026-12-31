@@ -167,6 +167,10 @@ control. It is isolated from the old allocation tracker. See
 [`docs/MATCHED_EXPERIMENTS.md`](docs/MATCHED_EXPERIMENTS.md) for invocation,
 scheduling, metric definitions and comparison limitations.
 
+### Optional migration optimization studies
+
+The original controller and ordered replay remain available. The follow-up studies test feasibility admission before starting a candidate, selective detached replay, scheduling observation and pacing, and directional cost profiles. The studies found accurate resource screening in one controlled shadow experiment and conditional replay savings. They also found a pacing regression and gaps in transient memory coverage. See the [supplementary claim and evidence table](docs/FINAL_RESEARCH_COMPLIANCE.md#supplementary-migration-optimization-evidence) and [reproduction inventory](docs/RESEARCH_ARTIFACTS_AND_REPRODUCIBILITY.md#supplementary-migration-optimization-artifacts).
+
 ## Workload Generation
 
 [`DatasetGenerator`](src/benchmark/DatasetGenerator.h) creates deterministic integer-key datasets:

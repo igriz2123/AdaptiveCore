@@ -95,3 +95,16 @@ All performance studies use educational PGM. The official Dynamic PGM integratio
 AdaptiveCore is a single-process, in-memory prototype. Existing concurrency tests establish behavior for checked histories and scheduled races. Sanitizer runs were unavailable in the recorded Windows build. Existing process resource totals include the harness. Cancellation results do not measure total transition savings across all workloads. The published datasets are synthetic, with short horizons and one main benchmark client. Larger workloads, real datasets, and broader concurrency are optional generalization work.
 
 [Artifact inventory, restoration and execution instructions](RESEARCH_ARTIFACTS_AND_REPRODUCIBILITY.md) · [Ranked optional research roadmap](OPTIONAL_RESEARCH_ROADMAP.md)
+
+## Supplementary migration optimization evidence
+
+The tables above describe their original checkpoints. Subsequent studies include Official Dynamic PGM in controlled and experimental comparisons. The supplementary results below apply to their own source and executable manifests.
+
+| Claim | Support and limits | Evidence |
+|---|---|---|
+| The admission screen distinguished build-time backlog risk in the tested shadow cohort. | Supported for one B+Tree → educational PGM attempt boundary. All 20 guard outcomes and 80 publications were classified correctly. The cost-only controller also held in every pressure case. | [Admission results](MIGRATION_ADMISSION_RESULTS.md) |
+| Selective replay can reduce active replay. | Supported relative to ordinary replay for mixed reinserts. It was slower than always compressing there. Foreground p99 improvement remained unresolved across the five cells. | [Replay results](SELECTIVE_COMPRESSION_RESULTS.md) |
+| The tested pacing policies improve foreground tails. | Unsupported. Fixed pacing increased four-client response p99 and migration duration versus measurement only. Adaptive confidence intervals were broad. Publication counts were unchanged. | [Scheduling results](SIMPLIFIED_SCHEDULING_RESULTS.md) |
+| Stage forecasts encode directional differences without double-counting overlap. | Supported within the tested size and workload. Both edges into educational PGM underpredicted mean total duration. Predicting the benefit of using the table online remains unverified. | [Stage cost results](STAGE_AWARE_MIGRATION_COSTS.md) |
+| The experiment completely attributes migration memory and synchronization costs. | Partially supported. Gate and generation-lock waits are distinct measurements. Process working set and component estimates are separate. Buffer peaks were missed by sampling and index allocation was unavailable. | [Memory and contention study](MIGRATION_MEMORY_AND_CONTENTION.md) |
+| The existing migration properties survive combined opt-in policies in bounded histories. | Supported for the exercised histories with oracle checks and explicit cancellation, restart and publication. This does not establish formal linearizability or sanitizer coverage. | [Correctness validation](MIGRATION_OPTIMIZATION_VALIDATION.md) |

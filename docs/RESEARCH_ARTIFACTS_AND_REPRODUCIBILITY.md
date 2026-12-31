@@ -100,3 +100,17 @@ python scripts/preserve_research_evidence.py --deck C:/Users/akhil/AdaptiveCore-
 ```
 
 For recovery, verify the payload then clone `provenance/AdaptiveCore.bundle` to a fresh local directory. Check out the source commit for the chosen study. Copy the archived `build/<study>` payload into the corresponding path in that scratch checkout. The official integration test logs are past evidence. The verification commands do not execute them. Treat embedded Windows absolute paths in caches and executed command ledgers as provenance. Rebuild in a fresh directory or adapt offline analysis paths if the installation moved.
+
+## Supplementary migration optimization artifacts
+
+The additional evidence is isolated in `build/admission_followup`. Raw results, launch receipts, executed commands, build caches, original experiment executables, and checksums are local. Git tracks the frozen plans, calibration tables, analysis tools, tests and reports.
+
+| Study | Calibration or preflight jobs | Held-out jobs | Frozen plan and report |
+|---|---:|---:|---|
+| Admission | 36 + 60 | 600 | [Manifest](../configs/admission_study.json) · [Report and commands](MIGRATION_ADMISSION_RESULTS.md) |
+| Selective replay | 30 | 300 | [Manifest](../configs/selective_compression_study.json) · [Report and commands](SELECTIVE_COMPRESSION_RESULTS.md) |
+| Scheduling | 24 | 240 | [Manifest](../configs/simplified_scheduling_study.json) · [Report and commands](SIMPLIFIED_SCHEDULING_RESULTS.md) |
+| Stage forecasts | 12 | 120 | [Manifest](../configs/stage_migration_study.json) · [Report and commands](STAGE_AWARE_MIGRATION_COSTS.md) |
+| Memory and contention | 16 | 160 | [Manifest](../configs/migration_contention_study.json) · [Report and commands](MIGRATION_MEMORY_AND_CONTENTION.md) |
+
+Each run contains the frozen `manifest.json`, exact per-job `ledger.jsonl`, build cache, `launch.json`, execution summary and `SHA256SUMS.txt`. The four-configuration test and extended-history files are separate from performance data. The new archive also preserves pre-edit copies of the shared README, compliance report and inventory. Install GNU C++ 15.2, Ninja, CMake and Python 3.11 with the MinGW runtime on PATH to reproduce the Windows configuration. Verify payload checksums before offline reanalysis. [Validation and preservation](MIGRATION_OPTIMIZATION_VALIDATION.md)

@@ -128,6 +128,15 @@ class Dashboard(unittest.TestCase):
         self.assertTrue(next(e["timeout"] for e in state["events"] if e["type"] == "exit"))
         self.assertIsNone(self.demo.proc)
 
+    def test_admission_measurements(self):
+        preset = dict(zip(FIELDS, PRESETS["cost"]))
+        self.request("/api/start", {**preset, "controller": "admission"})
+        state = self.await_state(lambda s: not s["running"])
+        self.assertEqual(next(e for e in state["events"] if e["type"] == "exit")["code"], 0)
+        records = [e["data"] for e in state["events"] if e["type"] == "admission"]
+        self.assertTrue(records)
+        self.assertTrue(all(int(r["BudgetBytes"]) > 0 and r["Outcome"] for r in records))
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]])

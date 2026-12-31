@@ -527,6 +527,60 @@ void stress(Family source, Family target, std::size_t clients, Mix mix, bool hot
     complete(index,trace,target,state);
 }
 
+void extended(Family source, Family target, std::size_t clients, unsigned seed, Trace& trace) {
+    std::array<Pause, phase_count> pauses;
+    auto& build = pauses[0];
+    auto& replay = pauses[1];
+    std::atomic<unsigned> attempt{0};
+    OnlineMigrationOptions options;
+    options.selective_detached_replay = true;
+    options.scheduler.emplace();
+    options.migration_timeout = 20s;
+    options.on_stage = [&](Stage stage) {
+        if (stage == Stage::Building && attempt.load() == 1) build.stop();
+    };
+    options.on_replay_progress = [&](std::uint64_t, std::size_t) {
+        if (attempt.load() == 1) replay.stop();
+    };
+    OnlineAdaptiveIndex index(source, options);
+    ReleasePauses release_on_failure(pauses);
+    Map state = initialize(index, trace);
+    std::uint64_t sequence = index.mutation_sequence();
+    std::mt19937 rng(seed);
+    attempt.store(1);
+    require(index.start_migration(target), "extended initial migration rejected");
+    build.wait();
+    for (unsigned wave = 0; wave < 8; ++wave) {
+        std::vector<Operation> overwrites(clients, {Kind::Put, 800, 800, "common"});
+        run_wave(index, trace, state, sequence, "repeat-" + std::to_string(wave), std::move(overwrites));
+    }
+    for (unsigned wave = 0; wave < 32; ++wave) {
+        run_wave(index, trace, state, sequence, "build-" + std::to_string(wave),
+                 workload(rng, clients, Mix::Mixed, true, wave));
+        index.observe_foreground_service(1ms);
+    }
+    require(index.current_choice() == source, "source changed during construction");
+    build.resume();
+    replay.wait();
+    require(index.cancel_migration(), "extended partial replay cancellation rejected");
+    replay.resume();
+    require(index.wait_for_migration(5s), "extended cancellation did not terminate");
+    trace.record_state("partial-replay-cancel", index);
+    const auto stopped = index.migration_status();
+    clean(stopped);
+    require(stopped.state == Stage::Cancelled && !stopped.cutover_committed && stopped.replayed_mutations > 0 &&
+            stopped.physical_replay_operations < stopped.replayed_mutations &&
+            index.current_choice() == source && read_map(index) == state, "partial compressed replay changed source");
+    for (const auto family : {target, source}) {
+        attempt.fetch_add(1);
+        require(index.start_migration(family), "extended restart rejected");
+        for (unsigned wave = 32; wave < 80; ++wave)
+            run_wave(index, trace, state, sequence, "restart-" + std::to_string(attempt.load()) + "-" + std::to_string(wave),
+                     workload(rng, clients, Mix::Mixed, true, wave));
+        complete(index, trace, family, state);
+    }
+}
+
 using Edge = std::pair<Family,Family>;
 const std::array<Edge,2> native_edges{{{Family::BPlusTree,Family::PGM},{Family::PGM,Family::BPlusTree}}};
 #ifdef ADAPTIVECORE_ENABLE_OFFICIAL_PGM
@@ -539,9 +593,9 @@ const std::array<Edge,4> official_edges{{{Family::BPlusTree,Family::OfficialDyna
 int main(int argc, char** argv) {
     try {
         require(argc >= 2 && argc <= 4,
-                "usage: MultiClientMigrationTests --controlled|--stress [history-file [schedule-number]]");
+                "usage: MultiClientMigrationTests --controlled|--stress|--extended [history-file [schedule-number]]");
         const std::string mode = argv[1];
-        require(mode == "--controlled" || mode == "--stress", "unknown campaign");
+        require(mode == "--controlled" || mode == "--stress" || mode == "--extended", "unknown campaign");
         std::size_t selected = 0;
         if (argc == 4) {
             const std::string selection = argv[3];
@@ -550,7 +604,8 @@ int main(int argc, char** argv) {
             require(selected > 0 && parsed == selection.size(), "invalid schedule number");
         }
         const char* history = argc >= 3 ? argv[2] : mode == "--controlled"
-            ? "multi_client_controlled_history.txt" : "multi_client_stress_history.txt";
+            ? "multi_client_controlled_history.txt" : mode == "--stress"
+            ? "multi_client_stress_history.txt" : "multi_client_extended_history.txt";
         std::ofstream out(history);
         require(static_cast<bool>(out), "cannot create history file");
         std::size_t schedule_id = 0, schedule_count = 0, operation_count = 0, wave_count = 0;
@@ -563,6 +618,7 @@ int main(int argc, char** argv) {
             Trace trace(out);
             try {
                 if (mode == "--controlled") controlled(from,to,clients,cancel,trace);
+                else if (mode == "--extended") extended(from,to,clients,seed,trace);
                 else stress(from,to,clients,mix,hot,seed,trace);
             } catch (const std::exception& error) {
                 out << "schedule-fail " << schedule_id << ' ' << std::quoted(error.what()) << '\n' << std::flush;
@@ -580,6 +636,8 @@ int main(int argc, char** argv) {
                     if (mode == "--controlled") {
                         for (bool cancel : {false,true}) run(source,target,clients,Mix::Mixed,true,
                                                             static_cast<unsigned>(1781+clients),cancel);
+                    } else if (mode == "--extended") {
+                        run(source,target,clients,Mix::Mixed,true,20311U,true);
                     } else if (!supplemental || clients >= 2) {
                         for (Mix mix : {Mix::Read,Mix::Write,Mix::Mixed})
                             for (bool hot : {false,true})

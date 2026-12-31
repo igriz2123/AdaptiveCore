@@ -644,7 +644,32 @@ void test_stage_cost_profiles() {
     CHECK(!admission.preparation_ns && admission.projected_pending == 45);
 }
 
+void test_admission_requires_completed_observation() {
+    OnlineAdaptiveIndex index;
+    populate(index);
+    auto options = immediate();
+    options.cost = synthetic_costs();
+    options.admission.emplace();
+    options.admission->estimates.push_back({IndexChoice::BPlusTree, IndexChoice::PGM, 8, 10, 10, 10, 100});
+    OnlineMigrationController controller(index, options);
+    observe_window(controller, OperationType::PointLookup);
+    auto event = controller.decision_events().back();
+    CHECK(event.action == OnlineMigrationAction::NoAction);
+    CHECK(event.admissions.size() == 1 && event.admissions.front().second.outcome == AdmissionOutcome::InsufficientEvidence);
+    CHECK(index.current_choice() == IndexChoice::BPlusTree && index.mutation_sequence() == 8);
+    for (int key = 0; key < 4; ++key) {
+        CHECK(index.find(key) == "seed");
+        controller.observe(OperationType::PointLookup, key, false);
+    }
+    event = controller.decision_events().back();
+    CHECK(event.admissions.front().second.outcome == AdmissionOutcome::Admit);
+    CHECK(event.action == OnlineMigrationAction::StartMigration);
+    complete(index, IndexChoice::PGM);
+    CHECK(index.range(0, 7).size() == 8 && index.mutation_sequence() == 8);
+}
+
 int main() {
+    test_admission_requires_completed_observation();
     test_stage_cost_profiles();
     test_feasibility_admission();
     test_workload_drift();

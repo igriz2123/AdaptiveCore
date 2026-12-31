@@ -80,6 +80,19 @@ def analyze(raw, out):
                         effects.append({"cell": cell, "first": first, "second": second, "metric": metric,
                                         "population": population, **paired_effect(differences)})
     save_csv(out / "summary.csv", summary)
+    if spec["study"] == "memory":
+        contrasts = []
+        for regime in ("fixed", "growing"):
+            reference = groups[regime + "1", "original"]
+            for clients in (2, 4, 8):
+                sample = groups[regime + str(clients), "original"]
+                for metric in ("AdmissionGateWaitNsP99", "GenerationLockWaitNsP99", "response_p99_ms", "process_peak_mib"):
+                    changes = [sample[s][metric] - reference[s][metric] for s in sorted(sample.keys() & reference.keys())
+                               if metric in sample[s] and metric in reference[s]]
+                    if changes:
+                        contrasts.append({"regime": regime, "clients": clients, "reference_clients": 1,
+                                          "metric": metric, **paired_effect(changes)})
+        save_csv(out / "exploratory_load_contrasts.csv", contrasts)
     if effects:
         save_csv(out / "paired.csv", effects)
         for metric in ("ActiveReplayNs", "response_p99_ms"):
