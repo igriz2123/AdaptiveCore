@@ -151,6 +151,8 @@ OnlineAdaptiveIndex::OnlineAdaptiveIndex(IndexChoice initial, OnlineMigrationOpt
     if (!options_.snapshot_batch_size || !options_.replay_batch_size ||
         !options_.maximum_pending_mutations || options_.migration_timeout.count() <= 0)
         throw std::invalid_argument("Migration batches, backlog and timeout must be positive");
+    if (options_.selective_detached_replay && options_.compress_detached_replay)
+        throw std::invalid_argument("Choose one detached replay policy");
     if (options_.scheduler && (options_.scheduler->latency_target.count() <= 0 ||
         options_.scheduler->pause.count() <= 0 || options_.scheduler->pause > std::chrono::microseconds(500)))
         throw std::invalid_argument("Scheduling target and bounded pause must be positive");
@@ -622,7 +624,31 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                 replaying = true;
                 partial_replayed = 0;
                 partial_physical = 0;
-                if (options_.compress_detached_replay) {
+                bool compress = options_.compress_detached_replay;
+                if (options_.selective_detached_replay) {
+                    const auto began = Clock::now();
+                    if (batch.size() >= 8) {
+                        // Collisions evict a key and can hide a repeat. Requiring an
+                        // exact key match keeps the estimate conservative.
+                        std::array<std::optional<int>, 64> keys{};
+                        std::size_t repeated = 0, deletes = 0;
+                        for (const auto& mutation : batch) {
+                            auto& slot = keys[static_cast<unsigned>(mutation.key) % keys.size()];
+                            repeated += slot == mutation.key;
+                            slot = mutation.key;
+                            deletes += !mutation.value;
+                        }
+                        // Require more avoided calls on cheaper inline upsert paths.
+                        const auto weight = target == IndexChoice::BPlusTree ? 2U
+                            : target == IndexChoice::OfficialDynamicPGM ? 3U : 4U;
+                        compress = repeated * weight + std::min(repeated, deletes) >= batch.size();
+                    }
+                    const auto spent = elapsed(began);
+                    std::lock_guard<std::mutex> gate(gate_);
+                    status_.compression_estimation_time += spent;
+                    status_.selective_compressed_batches += compress;
+                }
+                if (compress) {
                     const auto coalescing_started = Clock::now();
                     std::map<int, std::uint64_t> last;
                     auto expected = candidate_sequence;
@@ -682,7 +708,7 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                     status_.candidate_sequence = candidate_sequence;
                     status_.replayed_mutations += batch_entries;
                     status_.physical_replay_operations += partial_physical;
-                    if (options_.compress_detached_replay) ++status_.compressed_batches;
+                    if (compress) ++status_.compressed_batches;
                     status_.log_current_entries -= batch_entries;
                     status_.log_current_estimated_bytes -= batch_estimated_bytes;
                     ++status_.replay_rounds;

@@ -73,6 +73,7 @@ struct OnlineMigrationOptions {
     std::function<void()> on_before_insert_gate;
     // Apply the terminal effect per key in each detached contiguous batch.
     bool compress_detached_replay = false;
+    bool selective_detached_replay = false;
     // Optional fault/coordination hook before a compressed physical application.
     std::function<void(int)> on_before_compressed_apply;
     std::optional<MigrationSchedulingOptions> scheduler;
@@ -94,6 +95,8 @@ struct OnlineMigrationStatus {
     std::size_t compressed_batches = 0;
     std::size_t distinct_keys_across_batches = 0;
     std::chrono::nanoseconds coalescing_time{0};
+    std::chrono::nanoseconds compression_estimation_time{0};
+    std::size_t selective_compressed_batches = 0;
     std::size_t scheduler_checkpoints = 0, scheduler_paced_checkpoints = 0;
     std::chrono::nanoseconds scheduler_pause_time{0}, scheduler_decision_time{0};
     std::size_t pending_mutations = 0;

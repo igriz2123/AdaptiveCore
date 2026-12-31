@@ -779,7 +779,29 @@ void test_adaptive_scheduling() {
     }
 }
 
+void test_selective_replay() {
+    for (const bool repeated : {false, true}) {
+        Pause build;
+        OnlineMigrationOptions options;
+        options.selective_detached_replay = true;
+        options.on_stage = [&](MigrationState stage) { if (stage == MigrationState::Building) build.stop(); };
+        OnlineAdaptiveIndex index(IndexChoice::BPlusTree, options);
+        index.insert(0, "snapshot");
+        CHECK(index.start_migration(IndexChoice::PGM));
+        build.wait();
+        for (int i = 1; i <= 32; ++i) index.insert(repeated ? 0 : i, std::to_string(i));
+        build.resume();
+        CHECK(index.wait_for_migration(5s));
+        const auto s = index.migration_status();
+        CHECK(s.state == MigrationState::Completed && s.replayed_mutations == 32 && s.cutover_sequence == 33);
+        CHECK(s.selective_compressed_batches == (repeated ? 1U : 0U));
+        CHECK(s.physical_replay_operations == (repeated ? 1U : 32U));
+        CHECK(index.find(repeated ? 0 : 32) == "32");
+    }
+}
+
 int main() {
+    test_selective_replay();
     test_adaptive_scheduling();
     test_compressed_replay();
     test_bidirectional_replay();
