@@ -626,7 +626,26 @@ void test_feasibility_admission() {
     CHECK(assess(1000, 200).outcome == AdmissionOutcome::MemoryRisk);
 }
 
+void test_stage_cost_profiles() {
+    const auto source = IndexChoice::BPlusTree;
+    const auto target = IndexChoice::OfficialDynamicPGM;
+    const MigrationStageProfile profile{source, target, 100, 10, 20, 8, 12, std::nullopt, 1, 2, 3, 48};
+    const auto result = estimate_migration_stages({profile}, source, target, 200);
+    CHECK(result && result->total_ns == 96 && result->catchup_ns == 24 && result->replay_ns == 16);
+    CHECK(!result->preparation_ns && !estimate_migration_stages({profile}, target, source, 200));
+    CHECK(!estimate_migration_stages({profile}, source, target, 201));
+    auto invalid = profile;
+    invalid.catchup_ns = -1;
+    CHECK(!estimate_migration_stages({invalid}, source, target, 100));
+    MigrationAdmissionOptions policy;
+    policy.estimates.push_back({source, target, 100, 1, 1, 8, 0});
+    policy.stage_profiles = {profile};
+    const auto admission = assess_admission(policy, source, target, 100, 0, 1e9, 1000, 0, 3, 128);
+    CHECK(!admission.preparation_ns && admission.projected_pending == 45);
+}
+
 int main() {
+    test_stage_cost_profiles();
     test_feasibility_admission();
     test_workload_drift();
     test_drift_controller();

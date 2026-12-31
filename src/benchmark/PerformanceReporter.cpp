@@ -178,6 +178,19 @@ void write_performance_results(const std::string& path, const PerformanceResult&
                         d.reason, s.reason, migration_state_name(d.migration_state), cell(d.observed_migration_ns)});
         costs.flush();
         if (!costs) throw std::runtime_error("Cannot write cost decisions");
+        if (!r.options.controller.cost->stage_profiles.empty()) {
+            std::ofstream stages(directory / "migration_stage_forecasts.csv");
+            stages << "Window,Source,Target,Entries,SnapshotNs,BuildNs,ReplayNs,CatchupNs,PreparationNs,PublicationNs,ReaderDrainNs,ReclamationNs,TotalNs\n";
+            for (const auto& d : r.decisions) for (const auto& score : d.scores) if (score.stages) {
+                const auto& s = *score.stages;
+                row(stages, {cell(d.window_number), to_string(s.source), to_string(s.target), cell(s.entries),
+                    cell(s.snapshot_ns), cell(s.build_ns), cell(s.replay_ns), cell(s.catchup_ns),
+                    cell(s.preparation_ns), cell(s.publication_ns), cell(s.reader_drain_ns),
+                    cell(s.reclamation_ns), cell(s.total_ns)});
+            }
+            stages.flush();
+            if (!stages) throw std::runtime_error("Cannot write stage forecasts");
+        }
     }
     if (r.options.controller.admission) {
         std::ofstream stream(directory / "migration_admission.csv");

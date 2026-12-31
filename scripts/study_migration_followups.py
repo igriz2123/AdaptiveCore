@@ -73,6 +73,12 @@ def plan(study, stage, build, output, confirmation):
     limits = {"wall_seconds": 1000 if stage == "final" else 200, "raw_bytes": (max_mb if stage == "final" else 75) * 2**20,
               "job_timeout_seconds": 12, "max_job_bytes": 12 * 2**20, "peak_working_set_bytes": 384 * 2**20}
     estimate = {}
+    inputs = {}
+    if study == "stages":
+        paths += ["scripts/stage_cost_profiles.py"]
+        if stage == "final":
+            table = "configs/stage_migration_calibration.txt"
+            inputs[table] = digest(ROOT / table)
     if stage == "final":
         require(confirmation is not None, "A confirmation ledger is required")
         rows = [json.loads(line) for line in confirmation.read_text().splitlines()]
@@ -86,7 +92,7 @@ def plan(study, stage, build, output, confirmation):
                    "scheduling": [("measure", "original"), ("fixed", "measure"), ("adaptive", "measure")]}
     dump(output, {"study": study, "scope": stage, "source_commit": git("rev-parse", "HEAD"),
                   "source_files": {p: digest(ROOT / p) for p in sorted(set(paths))},
-                  "official_pgm": "ON", "executable_sha256": digest(exe), "input_files": {},
+                  "official_pgm": "ON", "executable_sha256": digest(exe), "input_files": inputs,
                   "expected_jobs": len(cases), "cases": cases, "budget": limits, "estimate": estimate,
                   "comparisons": comparisons.get(study, []),
                   "endpoints": {"selective": ["physical replay calls", "active replay ms"],

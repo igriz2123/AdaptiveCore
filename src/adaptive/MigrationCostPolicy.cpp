@@ -16,6 +16,31 @@ std::array<std::size_t, 4> counts(const WorkloadSnapshot& w) {
 }
 }
 
+std::optional<MigrationStageProfile> estimate_migration_stages(const MigrationStageProfiles& profiles,
+    IndexChoice source, IndexChoice target, std::size_t entries) {
+    const MigrationStageProfile* selected = nullptr;
+    const auto distance = [entries](const auto& profile) { return std::abs(std::log(double(entries) / profile.entries)); };
+    for (const auto& profile : profiles) {
+        if (profile.source != source || profile.target != target || !size_in_range(entries, profile.entries)) continue;
+        if (!selected || distance(profile) < distance(*selected)) selected = &profile;
+    }
+    if (!selected) return {};
+    auto result = *selected;
+    const double scale = double(entries) / result.entries;
+    result.entries = entries;
+    for (auto* value : {&result.snapshot_ns, &result.build_ns, &result.replay_ns, &result.catchup_ns,
+                        &result.publication_ns, &result.reader_drain_ns, &result.reclamation_ns, &result.total_ns}) {
+        *value *= scale;
+        if (!finite_nonnegative(*value)) return {};
+    }
+    if (result.total_ns <= 0) return {};
+    if (result.preparation_ns) {
+        *result.preparation_ns *= scale;
+        if (!finite_nonnegative(*result.preparation_ns)) return {};
+    }
+    return result;
+}
+
 const char* admission_outcome_name(AdmissionOutcome outcome) {
     switch (outcome) {
     case AdmissionOutcome::Admit: return "admit";
@@ -53,9 +78,16 @@ MigrationAdmissionDecision assess_admission(const MigrationAdmissionOptions& pol
     decision.snapshot_ns = edge->snapshot_ns * scale;
     decision.construction_ns = edge->construction_ns * scale;
     decision.preparation_ns = edge->preparation_ns * scale;
+    const auto stages = estimate_migration_stages(policy.stage_profiles, source, target, entries);
+    if (stages) {
+        decision.snapshot_ns = stages->snapshot_ns;
+        decision.construction_ns = stages->build_ns;
+        decision.preparation_ns = stages->preparation_ns;
+    }
     const auto rate = *success_rate * policy.burst_multiplier / 1e9;
     decision.projected_pending = pending + rate * (*decision.snapshot_ns + *decision.construction_ns);
-    decision.projected_peak_pending = std::max(*decision.projected_pending, pending + rate * *decision.preparation_ns);
+    const auto post_build_window = stages ? stages->catchup_ns : decision.preparation_ns.value_or(0.);
+    decision.projected_peak_pending = std::max(*decision.projected_pending, pending + rate * post_build_window);
     decision.temporary_bytes = edge->temporary_bytes_per_entry * entries +
                                policy.estimated_bytes_per_mutation * *decision.projected_peak_pending;
     if (!std::isfinite(*decision.projected_peak_pending) || !std::isfinite(*decision.temporary_bytes)) return decision;
@@ -124,7 +156,9 @@ MigrationCostScore score_migration(const MigrationCostOptions& o, IndexChoice so
         result.reason = "estimated replay pressure too high";
         return result;
     }
-    const double migration = fixed / (1. - replay_fraction) * (previous_guard ? 2. : 1.);
+    const auto stages = estimate_migration_stages(o.stage_profiles, source, target, entries);
+    const auto model_total = fixed / (1. - replay_fraction);
+    const double migration = (stages ? std::max(model_total, stages->total_ns) : model_total) * (previous_guard ? 2. : 1.);
     const double mutations = mutation_rate * migration / 1e9;
     const double temporary = edge->temporary_bytes_per_entry * entries + mutations * 192.;
     const double savings = (*result.active_ns - *result.target_ns) * o.horizon_operations;
@@ -136,9 +170,10 @@ MigrationCostScore score_migration(const MigrationCostOptions& o, IndexChoice so
     result.guaranteed_savings_ns = savings;
     result.migration_ns = migration;
     result.net_ns = savings - migration;
-    result.construction_ns = construction;
-    result.preparation_ns = preparation;
-    result.replay_ns = fixed * replay_fraction / (1. - replay_fraction);
+    result.stages = stages;
+    result.construction_ns = stages ? stages->build_ns : construction;
+    result.preparation_ns = stages ? stages->preparation_ns : std::optional<double>{preparation};
+    result.replay_ns = stages ? stages->replay_ns : fixed * replay_fraction / (1. - replay_fraction);
     result.projected_mutations = mutations;
     result.temporary_bytes = temporary;
     if (temporary > o.temporary_budget_bytes || migration > o.migration_budget_ns ||

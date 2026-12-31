@@ -82,6 +82,39 @@ MigrationAdmissionOptions load_admission(const std::string& path) {
     return result;
 }
 
+MigrationStageProfiles load_stage_profiles(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) throw std::invalid_argument("Cannot open stage calibration table");
+    const auto backend = [](const std::string& label) {
+        if (label == "bplus") return IndexChoice::BPlusTree;
+        if (label == "pgm") return IndexChoice::PGM;
+        if (label == "official") return IndexChoice::OfficialDynamicPGM;
+        throw std::invalid_argument("Unknown stage backend");
+    };
+    MigrationStageProfiles result;
+    for (std::string line; std::getline(file, line);) {
+        std::istringstream row(line);
+        std::string source, target, preparation, extra;
+        if (!(row >> source) || source.front() == '#') continue;
+        MigrationStageProfile s{};
+        if (!(row >> target >> s.entries >> s.snapshot_ns >> s.build_ns >> s.replay_ns >> s.catchup_ns >>
+              preparation >> s.publication_ns >> s.reader_drain_ns >> s.reclamation_ns >> s.total_ns) || row >> extra)
+            throw std::invalid_argument("Invalid stage calibration row");
+        s.source = backend(source);
+        s.target = backend(target);
+        if (preparation != "NA") {
+            std::size_t consumed = 0;
+            s.preparation_ns = std::stod(preparation, &consumed);
+            if (consumed != preparation.size()) throw std::invalid_argument("Invalid preparation duration");
+        }
+        if (s.source == s.target || !estimate_migration_stages({s}, s.source, s.target, s.entries))
+            throw std::invalid_argument("Invalid directional stage profile");
+        result.push_back(s);
+    }
+    if (result.empty()) throw std::invalid_argument("Empty stage calibration table");
+    return result;
+}
+
 MigrationCostOptions load_costs(const std::string& path) {
     std::ifstream file(path);
     if (!file) throw std::invalid_argument("Cannot open calibrated cost table");
@@ -124,7 +157,7 @@ MigrationCostOptions load_costs(const std::string& path) {
 int main(int argc,char* argv[]) {
     try {
         std::map<std::string,std::string> args;
-        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability","phases","control","cost-table","horizon-ops","temporary-budget","minimum-net-ns","controller-window","persistent-windows","cooldown-windows","switch-key-at","compact-operations","drift-enter-bps","drift-exit-bps","drift-confirm-windows","detect-only","compress-replay","replay-batch","adaptive-schedule","latency-target-us","burst-arrivals","admission-table","selective-replay","scheduling-observer"};
+        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability","phases","control","cost-table","horizon-ops","temporary-budget","minimum-net-ns","controller-window","persistent-windows","cooldown-windows","switch-key-at","compact-operations","drift-enter-bps","drift-exit-bps","drift-confirm-windows","detect-only","compress-replay","replay-batch","adaptive-schedule","latency-target-us","burst-arrivals","admission-table","selective-replay","scheduling-observer","stage-cost-table"};
         for(int i=1;i<argc;++i) {
             std::string key=argv[i];
             if(key=="--help") {std::cout<<"ResearchPilot: --output FRESH_DIRECTORY --initial-size N --operations N --clients 1|4 --rate R --reads-bps N --ranges-bps N --inserts-bps N --overwrites-bps N --deletes-bps N --failed-deletes-bps N --value-bytes N --seed N --profile latency|convergence|full|bare --sample-stride N --initial bplus|pgm --reversal snapshot|build|early-replay|late-replay|ready --cancel true|false\n";return 0;}
@@ -247,12 +280,14 @@ int main(int argc,char* argv[]) {
             if (drift) o.controller.drift = detector;
             o.controller.cost = load_costs(get("cost-table", ""));
             auto& cost = *o.controller.cost;
+            if (args.count("stage-cost-table")) cost.stage_profiles = load_stage_profiles(get("stage-cost-table", ""));
             cost.include_official = three;
             cost.request_rate = s.offered_ops_per_second;
             cost.horizon_operations = number("horizon-ops", 4096);
             cost.temporary_budget_bytes = number("temporary-budget", 32 * 1024 * 1024);
             if (admission) {
                 o.controller.admission = load_admission(get("admission-table", ""));
+                o.controller.admission->stage_profiles = cost.stage_profiles;
                 o.controller.admission->pending_limit = o.migration.maximum_pending_mutations;
                 o.controller.admission->memory_budget_bytes = cost.temporary_budget_bytes;
             }

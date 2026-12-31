@@ -35,8 +35,23 @@ struct AdmissionEstimate {
     double snapshot_ns, construction_ns, preparation_ns, temporary_bytes_per_entry;
 };
 
+// The total and catch-up wall time are independently calibrated envelopes.
+// Replay and preparation are nested diagnostics and are never added to them.
+struct MigrationStageProfile {
+    IndexChoice source, target;
+    std::size_t entries;
+    double snapshot_ns, build_ns, replay_ns, catchup_ns;
+    std::optional<double> preparation_ns;
+    double publication_ns, reader_drain_ns, reclamation_ns, total_ns;
+};
+
+using MigrationStageProfiles = std::vector<MigrationStageProfile>;
+std::optional<MigrationStageProfile> estimate_migration_stages(const MigrationStageProfiles&,
+    IndexChoice source, IndexChoice target, std::size_t entries);
+
 struct MigrationAdmissionOptions {
     std::vector<AdmissionEstimate> estimates;
+    MigrationStageProfiles stage_profiles;
     double burst_multiplier = 1.5;
     std::size_t pending_limit = 4096;
     double memory_budget_bytes = 32 * 1024 * 1024;
@@ -60,6 +75,7 @@ MigrationAdmissionDecision assess_admission(const MigrationAdmissionOptions&, In
 struct MigrationCostOptions {
     std::vector<ServiceEstimate> service;
     std::vector<TransitionEstimate> transitions;
+    MigrationStageProfiles stage_profiles;
     std::size_t horizon_operations = 4096; // Configured; no future-phase information.
     std::size_t minimum_window_operations = 64;
     std::size_t minimum_calibration_samples = 24;
@@ -76,6 +92,7 @@ struct MigrationCostScore {
     IndexChoice target;
     std::optional<double> active_ns, target_ns, guaranteed_savings_ns, migration_ns, net_ns;
     std::optional<double> construction_ns, preparation_ns, replay_ns, projected_mutations, temporary_bytes;
+    std::optional<MigrationStageProfile> stages;
     std::string reason;
     bool eligible = false;
 };
