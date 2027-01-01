@@ -53,6 +53,35 @@ const char* admission_outcome_name(AdmissionOutcome outcome) {
     return "unknown";
 }
 
+const char* memory_admission_outcome_name(MemoryAdmissionOutcome outcome) {
+    switch (outcome) {
+    case MemoryAdmissionOutcome::Admit: return "admit";
+    case MemoryAdmissionOutcome::Hold: return "hold";
+    case MemoryAdmissionOutcome::Defer: return "defer: retained migration memory";
+    case MemoryAdmissionOutcome::Reject: return "reject: forecast exceeds budget";
+    }
+    return "unknown";
+}
+
+MemoryAdmissionDecision assess_memory_budget(const MigrationMemoryBudget& budget, IndexChoice source, IndexChoice target,
+    std::size_t entries, std::optional<double> projected_log_bytes, std::size_t retained) {
+    MemoryAdmissionDecision decision;
+    if (!budget.limit_bytes || !projected_log_bytes || !finite_nonnegative(*projected_log_bytes)) return decision;
+    const MigrationMemoryEstimate* profile = nullptr;
+    const auto distance = [entries](std::size_t n) { return std::abs(std::log(double(entries) / n)); };
+    for (const auto& row : budget.estimates) {
+        if (row.source != source || row.target != target || !size_in_range(entries, row.entries)) continue;
+        if (!profile || distance(row.entries) < distance(profile->entries)) profile = &row;
+    }
+    if (!profile || !finite_nonnegative(profile->peak_bytes_per_entry)) return decision;
+    const auto forecast = entries * profile->peak_bytes_per_entry + *projected_log_bytes;
+    if (!std::isfinite(forecast)) return decision;
+    decision.predicted_bytes = forecast;
+    decision.outcome = forecast > budget.limit_bytes ? MemoryAdmissionOutcome::Reject :
+        forecast + retained > budget.limit_bytes ? MemoryAdmissionOutcome::Defer : MemoryAdmissionOutcome::Admit;
+    return decision;
+}
+
 MigrationAdmissionDecision assess_admission(const MigrationAdmissionOptions& policy, IndexChoice source, IndexChoice target,
     std::size_t entries, std::size_t pending, std::optional<double> success_rate, std::optional<double> net_ns,
     double minimum_net_ns, std::size_t persistence, std::size_t horizon) {
@@ -91,8 +120,16 @@ MigrationAdmissionDecision assess_admission(const MigrationAdmissionOptions& pol
     decision.temporary_bytes = edge->temporary_bytes_per_entry * entries +
                                policy.estimated_bytes_per_mutation * *decision.projected_peak_pending;
     if (!std::isfinite(*decision.projected_peak_pending) || !std::isfinite(*decision.temporary_bytes)) return decision;
+    if (policy.event_memory_budget) {
+        const auto per_mutation = policy.estimated_bytes_per_mutation;
+        decision.memory = assess_memory_budget(*policy.event_memory_budget, source, target, entries,
+            per_mutation * (*decision.projected_peak_pending - pending), pending * per_mutation);
+    }
     if (*decision.projected_peak_pending >= policy.pending_limit) decision.outcome = AdmissionOutcome::BacklogRisk;
     else if (*decision.temporary_bytes > policy.memory_budget_bytes) decision.outcome = AdmissionOutcome::MemoryRisk;
+    else if (decision.memory && decision.memory->outcome == MemoryAdmissionOutcome::Reject) decision.outcome = AdmissionOutcome::MemoryRisk;
+    else if (decision.memory && decision.memory->outcome == MemoryAdmissionOutcome::Defer) decision.outcome = AdmissionOutcome::Defer;
+    else if (decision.memory && decision.memory->outcome == MemoryAdmissionOutcome::Hold) return decision;
     else if (net_ns && std::isfinite(*net_ns) && finite_nonnegative(minimum_net_ns))
         decision.outcome = *net_ns > minimum_net_ns ? AdmissionOutcome::Admit : AdmissionOutcome::InsufficientBenefit;
     return decision;

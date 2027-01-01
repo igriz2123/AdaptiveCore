@@ -866,7 +866,34 @@ void test_failed_delete_and_late_cancel_with_retired_lease() {
     CHECK(index.migration_status().old_index_reclaimed && index.mutation_sequence() == 4);
 }
 
+void test_event_memory_profile() {
+    Pause build;
+    OnlineMigrationOptions options;
+    options.event_memory_profile = true;
+    options.event_memory_threshold = 1;
+    options.compress_detached_replay = true;
+    options.on_stage = [&](MigrationState stage) { if (stage == MigrationState::Building) build.stop(); };
+    OnlineAdaptiveIndex index(IndexChoice::BPlusTree, options);
+    index.insert(1, "initial");
+    CHECK(index.start_migration(IndexChoice::PGM));
+    build.wait();
+    index.insert(1, "young");
+    index.insert(1, "latest");
+    build.resume();
+    CHECK(index.wait_for_migration(5s));
+    const auto status = index.migration_status();
+    CHECK(status.state == MigrationState::Completed && index.find(1) == "latest" && status.event_memory);
+    const auto& memory = *status.event_memory;
+    const auto peak = [&](auto component) { return memory.peaks[static_cast<std::size_t>(component)]; };
+    CHECK(peak(MigrationMemoryComponent::Snapshot) > 0 && peak(MigrationMemoryComponent::Candidate) > 0);
+    CHECK(peak(MigrationMemoryComponent::Pending) == peak(MigrationMemoryComponent::Detached));
+    CHECK(peak(MigrationMemoryComponent::Compression) > 0 && peak(MigrationMemoryComponent::Retired) > 0);
+    CHECK(memory.incremental() == 0 && memory.terminal_release > 0);
+    CHECK(memory.simultaneous_peak == std::accumulate(memory.at_combined_peak.begin(), memory.at_combined_peak.end(), std::size_t{0}));
+}
+
 int main() {
+    test_event_memory_profile();
     test_failed_delete_and_late_cancel_with_retired_lease();
     test_memory_observations();
     test_scheduler_controls();

@@ -123,7 +123,13 @@ def timed(path, case):
         else:
             require(transition["CutoverCommitted"] == "false", "A cancelled migration published")
     if options.get("control", "manual") == "manual":
-        require(len(migrations) == (1 if options["backend"] == "online" else 0), "Manual trigger count differs")
+        blocked = False
+        if options.get("event-memory-table"):
+            forecast, = rows(path / "controlled_memory_admission.csv")
+            require(forecast["Outcome"] in ("admit", "hold", "defer: retained migration memory", "reject: forecast exceeds budget"),
+                    "Unknown controlled memory admission outcome")
+            blocked = forecast["Outcome"] != "admit"
+        require(len(migrations) == (1 if options["backend"] == "online" and not blocked else 0), "Manual trigger count differs")
         if migrations:
             require(migrations[0]["SourceFamily"] == case["initial"]
                     and migrations[0]["MigrationTargetFamily"] == case["target"], "Wrong migration edge")

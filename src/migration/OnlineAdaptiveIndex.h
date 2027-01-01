@@ -2,6 +2,7 @@
 
 #include "../adaptive/IndexChoice.h"
 #include "../index/Index.h"
+#include "MigrationMemoryProfile.h"
 
 #include <atomic>
 #include <array>
@@ -83,6 +84,8 @@ struct OnlineMigrationOptions {
     bool compress_detached_replay = false;
     bool selective_detached_replay = false;
     bool observe_memory_components = false;
+    bool event_memory_profile = false;
+    std::size_t event_memory_threshold = 0;
     // Optional fault/coordination hook before a compressed physical application.
     std::function<void(int)> on_before_compressed_apply;
     std::optional<MigrationSchedulingOptions> scheduler;
@@ -118,6 +121,7 @@ struct OnlineMigrationStatus {
     std::size_t log_current_estimated_bytes = 0, log_peak_estimated_bytes = 0;
     std::size_t snapshot_estimated_logical_bytes = 0;
     std::optional<std::size_t> canonical_estimated_logical_bytes, retained_snapshot_estimated_logical_bytes;
+    std::optional<MigrationMemoryProfile> event_memory;
     std::optional<std::size_t> candidate_pgm_model_bytes;
     std::uint64_t source_sequence = 0, sequence_lag = 0, maximum_observed_sequence_lag = 0;
     std::size_t in_flight_replay_entries = 0, in_flight_replay_estimated_bytes = 0;
@@ -209,6 +213,7 @@ private:
     bool stop_requested();
     void check_stop();
     void schedule_work(MigrationState stage);
+    void account_memory(MigrationMemoryEvent event); // gate_ held
     void observe(MigrationState state);
     void run_migration(IndexChoice target) noexcept;
     void finish(MigrationState state, std::string reason,
@@ -221,6 +226,8 @@ private:
     std::shared_ptr<Generation> active_;
     std::map<int, std::string> canonical_;
     std::size_t canonical_logical_bytes_ = 0;
+    std::size_t candidate_payload_bytes_ = 0, candidate_model_bytes_ = 0, retired_payload_bytes_ = 0;
+    std::size_t snapshot_payload_bytes_ = 0, detached_payload_bytes_ = 0, compression_payload_bytes_ = 0;
     std::uint64_t sequence_ = 0;
     bool poisoned_ = false;
     bool capture_ = false;

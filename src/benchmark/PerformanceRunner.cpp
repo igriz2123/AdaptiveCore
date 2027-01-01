@@ -164,6 +164,14 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
     std::unique_ptr<Index> native;
     std::unique_ptr<OnlineAdaptiveIndex> online;
     std::unique_ptr<OnlineMigrationController> controller;
+    const auto start_controlled = [&] {
+        if (options.controlled_memory_budget) {
+            result.controlled_memory_decision = assess_memory_budget(*options.controlled_memory_budget,
+                options.initial, options.target, online->size(), options.controlled_projected_log_bytes, 0);
+            if (result.controlled_memory_decision->outcome != MemoryAdmissionOutcome::Admit) return true;
+        }
+        return online->start_migration(options.target);
+    };
     const auto archive = [&] {
         if (!online) return;
         const auto status = online->migration_status();
@@ -208,6 +216,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
                 }
             }
             if (stage_hook) stage_hook(stage);
+            if (options.cancel_after_snapshot && stage == MigrationState::Building) online->cancel_migration();
         };
         if (options.followup_transitions) {
             const auto build_hook = migration.on_build_progress;
@@ -289,7 +298,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
         record.operation = request.operation;
         if (online && !options.scalability && options.control == PerformanceControl::Manual && record.id == options.manual_start_id) {
             archive();
-            if (!online->start_migration(options.target)) throw std::runtime_error("Manual target rejected");
+            if (!start_controlled()) throw std::runtime_error("Manual target rejected");
         }
         const auto invoke = [&](Index& index) {
             std::chrono::nanoseconds wait{0};
@@ -420,7 +429,7 @@ PerformanceResult run_performance(const WorkloadTrace& trace, const PerformanceO
                 scheduler.wait_until(origin + std::chrono::nanoseconds(record.scheduled_ns), &stop);
                 if (stop.load()) break;
                 if (online && options.scalability && position + 1 == options.manual_start_id &&
-                    !online->start_migration(options.target))
+                    !start_controlled())
                     throw std::runtime_error("Scheduled migration trigger rejected");
                 auto& lane = *lanes[position % options.clients];
                 { std::lock_guard<std::mutex> lock(lane.mutex);
@@ -609,7 +618,9 @@ bool performance_result_valid(const PerformanceResult& r) {
     if (!r.exact_final_state || !r.exact_once || r.journal_result_mismatches || r.final_mismatches || r.reply_mismatches || !r.teardown_complete) return false;
     if (r.options.backend == PerformanceBackend::Online && (!r.final_active_mutation_sequence || !r.expected_active_mutation_sequence || r.final_active_mutation_sequence != r.expected_active_mutation_sequence)) return false;
     if ((r.options.pressure_validation || r.options.backend_comparison) && r.options.backend == PerformanceBackend::Online) {
-        if (r.options.control == PerformanceControl::Manual && r.migrations.size() != 1) return false;
+        const bool blocked = r.controlled_memory_decision &&
+                             r.controlled_memory_decision->outcome != MemoryAdmissionOutcome::Admit;
+        if (r.options.control == PerformanceControl::Manual && r.migrations.size() != (blocked ? 0U : 1U)) return false;
         auto expected = r.options.initial;
         for (const auto& migration : r.migrations) {
             const auto& s = migration.status;

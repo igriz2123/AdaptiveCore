@@ -126,7 +126,8 @@ def post_run(path, append):
     for filename, kind in (("performance_run.csv", "run"), ("performance_latency.csv", "latency"),
                            ("performance_migrations.csv", "migration"), ("decision_costs.csv", "decision"),
                            ("drift_windows.csv", "drift"), ("research_workload.csv", "workload"),
-                           ("migration_scheduler.csv", "scheduler-post"), ("migration_admission.csv", "admission")):
+                           ("migration_scheduler.csv", "scheduler-post"), ("migration_admission.csv", "admission"),
+                           ("event_migration_memory.csv", "event-memory")):
         file = path / filename
         if file.is_file():
             _, records = table(file, 4096)
@@ -220,7 +221,7 @@ class Demo:
                         command += ["--cost-table", str(ROOT / "configs/three_cost_calibration.txt")]
                     if config["controller"] == "admission":
                         command += ["--admission-table", str(ROOT / "configs/admission_calibration.txt"),
-                                    "--memory-observations", "true"]
+                                    "--memory-observations", "true", "--event-memory", "true"]
                     if config["compression"]:
                         command += ["--compress-replay", "true"]
                     if config["latency_target_us"]:

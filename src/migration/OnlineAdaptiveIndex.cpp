@@ -276,7 +276,7 @@ std::uint64_t OnlineAdaptiveIndex::insert_sequenced(int key, const std::string& 
         cancel_.store(true);
         throw;
     }
-    if (options_.observe_memory_components) {
+    if (options_.observe_memory_components || options_.event_memory_profile) {
         if (added) canonical_logical_bytes_ += sizeof(decltype(canonical_)::value_type);
         else canonical_logical_bytes_ -= existing->second.size();
         canonical_logical_bytes_ += prepared.size();
@@ -290,6 +290,7 @@ std::uint64_t OnlineAdaptiveIndex::insert_sequenced(int key, const std::string& 
         ++status_.captured_mutations;
         status_.maximum_backlog = std::max(status_.maximum_backlog, pending_.size());
     }
+    if (status_.event_memory && !terminal(status_.state)) account_memory(MigrationMemoryEvent::Mutation);
     return sequence_;
 }
 bool OnlineAdaptiveIndex::erase(int key) {
@@ -314,7 +315,7 @@ std::optional<std::uint64_t> OnlineAdaptiveIndex::erase_sequenced(int key) {
         cancel_.store(true);
         throw;
     }
-    if (options_.observe_memory_components)
+    if (options_.observe_memory_components || options_.event_memory_profile)
         canonical_logical_bytes_ -= sizeof(decltype(canonical_)::value_type) + existing->second.size();
     canonical_.erase(existing);
     ++sequence_;
@@ -324,6 +325,7 @@ std::optional<std::uint64_t> OnlineAdaptiveIndex::erase_sequenced(int key) {
         ++status_.captured_mutations;
         status_.maximum_backlog = std::max(status_.maximum_backlog, pending_.size());
     }
+    if (status_.event_memory && !terminal(status_.state)) account_memory(MigrationMemoryEvent::Mutation);
     return sequence_;
 }
 
@@ -339,6 +341,11 @@ bool OnlineAdaptiveIndex::start_migration(IndexChoice target) {
     {
         std::lock_guard<std::mutex> gate(gate_);
         status_ = {};
+        if (options_.event_memory_profile) {
+            status_.event_memory.emplace();
+            status_.event_memory->threshold = options_.event_memory_threshold;
+            account_memory(MigrationMemoryEvent::Start);
+        }
         status_.source = active_->choice;
         status_.target = target;
         status_.snapshot_sequence = status_.candidate_sequence = sequence_;
@@ -367,6 +374,7 @@ bool OnlineAdaptiveIndex::cancel_migration() {
         cancellation_requested_at_ = Clock::now();
     }
     close_capture();
+    if (status_.event_memory) account_memory(MigrationMemoryEvent::Cancel);
     cancel_.store(true);
     return true;
 }
@@ -394,8 +402,15 @@ OnlineMigrationStatus OnlineAdaptiveIndex::migration_status() const {
         result.in_flight_replay_unapplied = static_cast<std::size_t>(result.sequence_lag - result.pending_mutations);
     result.preserved_value_entries = snapshot_values_.size();
     result.preserved_value_estimated_bytes = preserved_estimated_bytes_;
-    if (options_.observe_memory_components) result.canonical_estimated_logical_bytes = canonical_logical_bytes_;
+    if (options_.observe_memory_components || options_.event_memory_profile)
+        result.canonical_estimated_logical_bytes = canonical_logical_bytes_;
     return result;
+}
+
+void OnlineAdaptiveIndex::account_memory(MigrationMemoryEvent event) {
+    status_.event_memory->observe(event, {canonical_logical_bytes_, canonical_logical_bytes_, candidate_payload_bytes_,
+        snapshot_payload_bytes_, pending_estimated_bytes_, detached_payload_bytes_, compression_payload_bytes_,
+        preserved_estimated_bytes_, retired_payload_bytes_, candidate_model_bytes_}, Clock::now());
 }
 bool OnlineAdaptiveIndex::stop_requested() {
     if (shutdown_.load() || cancel_.load()) return true;
@@ -516,6 +531,11 @@ void OnlineAdaptiveIndex::finish(MigrationState state, std::string reason, Clock
         status_.state = state;
         status_.temporary_state_clear_time = elapsed(clear_started);
         status_.log_current_entries = status_.log_current_estimated_bytes = 0;
+        if (status_.event_memory) {
+            candidate_payload_bytes_ = candidate_model_bytes_ = snapshot_payload_bytes_ = 0;
+            detached_payload_bytes_ = compression_payload_bytes_ = 0;
+            account_memory(MigrationMemoryEvent::Finish);
+        }
         if (options_.observe_memory_components) status_.retained_snapshot_estimated_logical_bytes = 0;
         if (!reason.empty()) status_.reason = std::move(reason);
         status_.total_time = elapsed(started);
@@ -598,6 +618,10 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                 status_.snapshot_estimated_logical_bytes += batch_logical_bytes;
                 if (options_.observe_memory_components)
                     status_.retained_snapshot_estimated_logical_bytes = status_.snapshot_estimated_logical_bytes;
+                if (status_.event_memory) {
+                    snapshot_payload_bytes_ = status_.snapshot_estimated_logical_bytes;
+                    account_memory(MigrationMemoryEvent::Snapshot);
+                }
             }
             if (options_.on_snapshot_batch) options_.on_snapshot_batch(snapshot.size());
             if (options_.scheduler) schedule_work(MigrationState::Snapshotting);
@@ -615,16 +639,41 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
         const auto build_started = Clock::now();
         phase_started = build_started;
         candidate = make_generation(target);
+        const auto mean_entry_bytes = options_.event_memory_profile && !snapshot.empty()
+            ? snapshot_payload_bytes_ / snapshot.size() : 0;
+        auto progress = options_.on_build_progress;
+        if (options_.event_memory_profile) progress = [&](std::size_t entries) {
+            if (entries != 0 && (entries == snapshot.size() || entries % 64 == 0)) {
+                std::lock_guard<std::mutex> gate(gate_);
+                const auto bytes = entries * mean_entry_bytes;
+                if (candidate_payload_bytes_ != bytes) {
+                    candidate_payload_bytes_ = bytes;
+                    account_memory(MigrationMemoryEvent::Build);
+                }
+            }
+            if (options_.on_build_progress) options_.on_build_progress(entries);
+        };
         if (!candidate->backend->load_sorted_snapshot(
                 *candidate->index, snapshot, [this] {
                     if (options_.scheduler) schedule_work(MigrationState::Building);
                     return stop_requested();
                 },
-                options_.on_build_progress)) throw MigrationStopped{};
+                progress)) throw MigrationStopped{};
+        if (options_.event_memory_profile) {
+            const auto model = candidate->backend->model_stats(*candidate->index);
+            std::lock_guard<std::mutex> gate(gate_);
+            candidate_model_bytes_ = model.model_bytes.value_or(0);
+            candidate_payload_bytes_ = snapshot_payload_bytes_;
+            account_memory(MigrationMemoryEvent::Build);
+        }
         std::vector<Entry>{}.swap(snapshot);
         {
             std::lock_guard<std::mutex> gate(gate_);
             if (options_.observe_memory_components) status_.retained_snapshot_estimated_logical_bytes = 0;
+            if (status_.event_memory) {
+                snapshot_payload_bytes_ = 0;
+                account_memory(MigrationMemoryEvent::Snapshot);
+            }
             status_.build_time = elapsed(build_started);
             status_.candidate_entries = candidate->index->size();
         }
@@ -648,6 +697,10 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                         batch.push_back(std::move(pending_.front()));
                         pending_estimated_bytes_ -= mutation_estimated_bytes(batch.back());
                         pending_.pop_front();
+                    }
+                    if (status_.event_memory && !batch.empty()) {
+                        detached_payload_bytes_ = batch_estimated_bytes;
+                        account_memory(MigrationMemoryEvent::Detach);
                     }
                 }
                 if (batch.empty()) break;
@@ -694,6 +747,10 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                         std::lock_guard<std::mutex> gate(gate_);
                         status_.coalescing_time += elapsed(coalescing_started);
                         status_.distinct_keys_across_batches += last.size();
+                        if (status_.event_memory) {
+                            compression_payload_bytes_ = last.size() * sizeof(decltype(last)::value_type);
+                            account_memory(MigrationMemoryEvent::Replay);
+                        }
                     }
                     for (const auto& mutation : batch) {
                         check_stop();
@@ -743,6 +800,11 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                     if (compress) ++status_.compressed_batches;
                     status_.log_current_entries -= batch_entries;
                     status_.log_current_estimated_bytes -= batch_estimated_bytes;
+                    if (status_.event_memory) {
+                        detached_payload_bytes_ = compression_payload_bytes_ = 0;
+                        candidate_payload_bytes_ = candidate->index->size() * mean_entry_bytes;
+                        account_memory(MigrationMemoryEvent::Replay);
+                    }
                     ++status_.replay_rounds;
                     status_.replay_time += elapsed(replay_started);
                 }
@@ -761,6 +823,10 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                 const auto model = candidate->backend->model_stats(*candidate->index);
                 status_.candidate_pgm_model_bytes = model.model_bytes;
                 status_.candidate_pgm_model_rebuild_count = model.model_rebuild_count;
+                if (status_.event_memory) {
+                    candidate_model_bytes_ = model.model_bytes.value_or(0);
+                    account_memory(MigrationMemoryEvent::Prepare);
+                }
             }
             preparing_model = false;
             observe(MigrationState::ReadyToCutover);
@@ -791,6 +857,12 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                 status_.candidate_entries = active_->index->size();
                 status_.state = MigrationState::DrainingOldReaders;
                 status_.cutover_time = elapsed(barrier_started);
+                if (status_.event_memory) {
+                    retired_payload_bytes_ = canonical_logical_bytes_;
+                    candidate_payload_bytes_ = candidate_model_bytes_ = 0;
+                    account_memory(MigrationMemoryEvent::Publish);
+                    account_memory(MigrationMemoryEvent::Drain);
+                }
             }
             // No further cancellation can reverse publication.
             const auto drain_started = Clock::now();
@@ -823,6 +895,10 @@ void OnlineAdaptiveIndex::run_migration(IndexChoice target) noexcept {
                 status_.reclamation_time = elapsed(reclaim_started);
                 status_.old_index_reclaimed = reclaimed;
                 status_.retired_generation_present = false;
+                if (status_.event_memory && reclaimed) {
+                    retired_payload_bytes_ = 0;
+                    account_memory(MigrationMemoryEvent::Reclaim);
+                }
             }
             finish(MigrationState::Completed, {}, started);
             return;

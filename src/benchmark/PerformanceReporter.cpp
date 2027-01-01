@@ -199,15 +199,59 @@ void write_performance_results(const std::string& path, const PerformanceResult&
     }
     if (r.options.controller.admission) {
         std::ofstream stream(directory / "migration_admission.csv");
-        stream << "Observation,Source,Target,Outcome,SuccessfulMutationsPerSecond,SnapshotNs,BuildNs,PreparationNs,PendingLogical,ProjectedPreReplay,ProjectedPeak,EstimatedBytes,NetNs,PersistentWindows,HorizonOperations,Selected,Action,BudgetBytes\n";
+        stream << "Observation,Source,Target,Outcome,SuccessfulMutationsPerSecond,SnapshotNs,BuildNs,PreparationNs,PendingLogical,ProjectedPreReplay,ProjectedPeak,EstimatedBytes,NetNs,PersistentWindows,HorizonOperations,Selected,Action,BudgetBytes";
+        const auto& memory_budget = r.options.controller.admission->event_memory_budget;
+        if (memory_budget) stream << ",EventMemoryOutcome,EventMemoryForecastBytes,EventMemoryBudgetBytes";
+        stream << '\n';
         for (const auto& d : r.decisions) for (const auto& [target, a] : d.admissions)
-            row(stream, {cell(d.operation_number), to_string(d.active_family), to_string(target), admission_outcome_name(a.outcome),
+        {
+            std::vector<std::string> fields{cell(d.operation_number), to_string(d.active_family), to_string(target), admission_outcome_name(a.outcome),
                          cell(a.observed_mutations_per_second), cell(a.snapshot_ns), cell(a.construction_ns), cell(a.preparation_ns),
                          cell(a.pending), cell(a.projected_pending), cell(a.projected_peak_pending), cell(a.temporary_bytes),
                          cell(a.net_ns), cell(a.persistence), cell(a.horizon), cell(d.selected == target), cell(static_cast<int>(d.action)),
-                         cell(r.options.controller.admission->memory_budget_bytes)});
+                         cell(r.options.controller.admission->memory_budget_bytes)};
+            if (memory_budget) {
+                fields.push_back(memory_admission_outcome_name(a.memory ? a.memory->outcome : MemoryAdmissionOutcome::Hold));
+                fields.push_back(a.memory ? cell(a.memory->predicted_bytes) : "");
+                fields.push_back(cell(memory_budget->limit_bytes));
+            }
+            row(stream, fields);
+        }
         stream.flush();
         if (!stream) throw std::runtime_error("Cannot write admission telemetry");
+    }
+    if (r.controlled_memory_decision) {
+        std::ofstream forecast(directory / "controlled_memory_admission.csv");
+        forecast << "Outcome,ForecastBytes,BudgetBytes,ProjectedLogBytes\n";
+        row(forecast, {memory_admission_outcome_name(r.controlled_memory_decision->outcome),
+            cell(r.controlled_memory_decision->predicted_bytes), cell(r.options.controlled_memory_budget->limit_bytes),
+            cell(r.options.controlled_projected_log_bytes)});
+        forecast.flush();
+        if (!forecast) throw std::runtime_error("Cannot write controlled memory forecast");
+    }
+    if (r.options.migration.event_memory_profile) {
+        constexpr std::array components{"Canonical", "Active", "Candidate", "Snapshot", "Pending", "Detached",
+                                        "Compression", "Preserved", "Retired", "CandidateModel"};
+        constexpr std::array events{"Start", "Snapshot", "Build", "Mutation", "Detach", "Replay", "Prepare",
+                                    "Publish", "Drain", "Reclaim", "Cancel", "Finish"};
+        std::ofstream profile(directory / "event_migration_memory.csv");
+        profile << "MigrationOrdinal,State,SimultaneousPeakEstimatedBytes,IncrementalPeakEstimatedBytes,ThresholdBytes,AboveThresholdNs,TerminalReleasedEstimatedBytes";
+        for (const auto* name : components) profile << ',' << name << "PeakBytes," << name << "AtCombinedPeakBytes";
+        for (const auto* name : events) profile << ',' << name << "Events";
+        profile << '\n';
+        for (const auto& m : r.migrations) if (m.status.event_memory) {
+            const auto& p = *m.status.event_memory;
+            std::vector<std::string> fields{cell(m.generation), migration_state_name(m.status.state), cell(p.simultaneous_peak),
+                cell(p.incremental_peak), cell(p.threshold), p.threshold ? cell(p.above_threshold.count()) : "", cell(p.terminal_release)};
+            for (std::size_t n = 0; n < components.size(); ++n) {
+                fields.push_back(cell(p.peaks[n]));
+                fields.push_back(cell(p.at_combined_peak[n]));
+            }
+            for (auto count : p.events) fields.push_back(cell(count));
+            row(profile, fields);
+        }
+        profile.flush();
+        if (!profile) throw std::runtime_error("Cannot write event-driven memory profile");
     }
     if (r.options.controller.drift) {
         std::ofstream stream(directory / "drift_windows.csv");

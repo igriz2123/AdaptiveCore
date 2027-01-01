@@ -28,6 +28,9 @@ struct PerformanceOptions {
     bool burst_arrivals = false;
     bool scheduling_measurement = false;
     bool memory_observations = false;
+    std::optional<MigrationMemoryBudget> controlled_memory_budget;
+    std::optional<double> controlled_projected_log_bytes;
+    bool cancel_after_snapshot = false;
     std::chrono::nanoseconds scheduling_latency_target{250000};
     bool followup_transitions = false;
     bool pressure_validation = false;
@@ -114,6 +117,7 @@ struct PerformanceResult {
     std::vector<PerformanceStatusSample> observations;
     std::vector<PerformanceWindow> windows;
     std::vector<PerformanceMigration> migrations;
+    std::optional<MemoryAdmissionDecision> controlled_memory_decision;
     std::vector<std::pair<std::int64_t, MigrationSchedulingDecision>> schedule_events;
     std::vector<OnlineControllerDecision> decisions;
     std::vector<AdaptiveSwitchEvent> historical_switches;

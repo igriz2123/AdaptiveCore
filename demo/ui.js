@@ -15,7 +15,8 @@ const tiles = ["Operations", "Ops/s", "Point / range", "Put / erase", "Attempts 
   "Pending / detached", "Sequence lag", "CPU ms", "Working set", "Private commit", "p50 / p95 / p99 (ms)",
   "Initial / final entries", "Foreground clients", "Controller", "Maximum pending",
   "Physical records retained", "Physical replay calls", "Replay progress (logical)", "Calls avoided",
-  "Scheduler", "Target / recent p95 (µs)", "Last admission outcome", "Temporary estimate / budget"];
+  "Scheduler", "Target / recent p95 (µs)", "Last admission outcome", "Temporary estimate / budget",
+  "Observed incremental peak estimate", "Observed simultaneous peak estimate"];
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -92,6 +93,7 @@ function render(state) {
     drift:"Drift-aware cost", admission:"Feasibility-aware admission"}[state.config?.controller];
   const migration = latest("migration")?.data;
   const admission = latest("admission")?.data;
+  const eventMemory = latest("event-memory")?.data;
   const scheduler = latest("scheduler") ?? latest("scheduler-post")?.data;
   const logical = live?.replayed ?? migration?.ReplayedMutations;
   const physical = live?.physical_replay ?? migration?.PhysicalReplayOperations;
@@ -167,7 +169,9 @@ function render(state) {
     state.config?.latency_target_us ? number(state.config.latency_target_us) + " / " +
       number(scheduler?.foreground_p95_ns != null ? scheduler.foreground_p95_ns / 1000 :
         scheduler?.ForegroundP95Ns ? scheduler.ForegroundP95Ns / 1000 : null) : null,
-    admission?.Outcome, admission ? mib(admission.EstimatedBytes) + " / " + mib(admission.BudgetBytes) : null];
+    admission?.Outcome, admission ? mib(admission.EstimatedBytes) + " / " + mib(admission.BudgetBytes) : null,
+    eventMemory ? mib(eventMemory.IncrementalPeakEstimatedBytes) : null,
+    eventMemory ? mib(eventMemory.SimultaneousPeakEstimatedBytes) : null];
   [...$("metrics").children].forEach((node, i) => { node.lastElementChild.textContent = values[i] ?? "Unavailable"; });
   chart(events.filter(e => e.type === "metrics").slice(-35).map(e => e.rate));
   const messages = [];

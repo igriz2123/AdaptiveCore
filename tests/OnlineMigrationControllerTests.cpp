@@ -668,7 +668,22 @@ void test_admission_requires_completed_observation() {
     CHECK(index.range(0, 7).size() == 8 && index.mutation_sequence() == 8);
 }
 
+void test_event_memory_budget() {
+    const auto source = IndexChoice::BPlusTree, target = IndexChoice::PGM;
+    const MigrationMemoryBudget budget{{{source, target, 100, 8.}}, 1000};
+    const auto assess = [&](std::optional<double> log, std::size_t retained) {
+        return assess_memory_budget(budget, source, target, 100, log, retained);
+    };
+    CHECK(assess({}, 0).outcome == MemoryAdmissionOutcome::Hold);
+    CHECK(assess(-1., 0).outcome == MemoryAdmissionOutcome::Hold);
+    CHECK(assess(200., 0).outcome == MemoryAdmissionOutcome::Admit);
+    CHECK(assess(200., 1).outcome == MemoryAdmissionOutcome::Defer);
+    CHECK(assess(201., 0).outcome == MemoryAdmissionOutcome::Reject);
+    CHECK(assess_memory_budget(budget, target, source, 100, 0., 0).outcome == MemoryAdmissionOutcome::Hold);
+}
+
 int main() {
+    test_event_memory_budget();
     test_admission_requires_completed_observation();
     test_stage_cost_profiles();
     test_feasibility_admission();

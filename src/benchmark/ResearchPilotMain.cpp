@@ -157,7 +157,7 @@ MigrationCostOptions load_costs(const std::string& path) {
 int main(int argc,char* argv[]) {
     try {
         std::map<std::string,std::string> args;
-        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability","phases","control","cost-table","horizon-ops","temporary-budget","minimum-net-ns","controller-window","persistent-windows","cooldown-windows","switch-key-at","compact-operations","drift-enter-bps","drift-exit-bps","drift-confirm-windows","detect-only","compress-replay","replay-batch","adaptive-schedule","latency-target-us","burst-arrivals","admission-table","selective-replay","scheduling-observer","stage-cost-table","memory-observations"};
+        const std::set<std::string> allowed{"output","run-id","source-label","initial-size","operations","clients","rate","reads-bps","ranges-bps","inserts-bps","overwrites-bps","deletes-bps","failed-deletes-bps","hit-bps","selectivity-bps","value-bytes","seed","reuse-deleted","backend","initial","target","profile","sample-stride","arrival","start-id","window-ms","spin-us","maximum-pending","deadline-ms","settle-ms","repetition","execution-order","reversal","cancel","prefix-operations","prefix-reads-bps","prefix-ranges-bps","prefix-inserts-bps","prefix-overwrites-bps","prefix-deletes-bps","prefix-failed-deletes-bps","pressure-validation","backend-comparison","checked-replies","key-selection","trace-only","key-file","scalability","phases","control","cost-table","horizon-ops","temporary-budget","minimum-net-ns","controller-window","persistent-windows","cooldown-windows","switch-key-at","compact-operations","drift-enter-bps","drift-exit-bps","drift-confirm-windows","detect-only","compress-replay","replay-batch","adaptive-schedule","latency-target-us","burst-arrivals","admission-table","selective-replay","scheduling-observer","stage-cost-table","memory-observations","event-memory","event-memory-threshold","event-memory-table","event-memory-budget","controlled-log-bytes","cancel-after-snapshot"};
         for(int i=1;i<argc;++i) {
             std::string key=argv[i];
             if(key=="--help") {std::cout<<"ResearchPilot: --output FRESH_DIRECTORY --initial-size N --operations N --clients 1|4 --rate R --reads-bps N --ranges-bps N --inserts-bps N --overwrites-bps N --deletes-bps N --failed-deletes-bps N --value-bytes N --seed N --profile latency|convergence|full|bare --sample-stride N --initial bplus|pgm --reversal snapshot|build|early-replay|late-replay|ready --cancel true|false\n";return 0;}
@@ -254,6 +254,29 @@ int main(int argc,char* argv[]) {
         }
         o.memory_observations = boolean("memory-observations", false);
         o.migration.observe_memory_components = o.memory_observations;
+        o.migration.event_memory_profile = boolean("event-memory", false);
+        o.migration.event_memory_threshold = number("event-memory-threshold", 0);
+        o.cancel_after_snapshot = boolean("cancel-after-snapshot", false);
+        std::optional<MigrationMemoryBudget> event_budget;
+        if (args.count("event-memory-table") || args.count("event-memory-budget")) {
+            event_budget.emplace();
+            event_budget->limit_bytes = number("event-memory-budget", 0);
+            std::ifstream file(get("event-memory-table", ""));
+            if (!file || !event_budget->limit_bytes)
+                throw std::invalid_argument("Event memory admission requires a table and a positive budget");
+            for (std::string text; std::getline(file, text);) {
+                std::istringstream row(text);
+                std::string src, dst, extra;
+                MigrationMemoryEstimate estimate{};
+                if (!(row >> src) || src.front() == '#') continue;
+                if (!(row >> dst >> estimate.entries >> estimate.peak_bytes_per_entry) || row >> extra)
+                    throw std::invalid_argument("Invalid event-memory table row");
+                estimate.source = family(src);
+                estimate.target = family(dst);
+                event_budget->estimates.push_back(estimate);
+            }
+            if (event_budget->estimates.empty()) throw std::invalid_argument("Event memory table is empty");
+        }
         o.scalability = scalability;
         o.checked_replies = boolean("checked-replies", false);
         o.followup_transitions = o.backend_comparison;
@@ -298,6 +321,13 @@ int main(int argc,char* argv[]) {
             cost.migration_budget_ns = std::min<double>(cost.migration_budget_ns,
                 std::chrono::duration_cast<std::chrono::nanoseconds>(o.migration.migration_timeout).count());
         } else if (control != "manual") throw std::invalid_argument("Invalid controller mode");
+        if (event_budget) {
+            if (o.controller.admission) o.controller.admission->event_memory_budget = std::move(event_budget);
+            else if (o.control == PerformanceControl::Manual && o.backend == PerformanceBackend::Online) {
+                o.controlled_memory_budget = std::move(event_budget);
+                if (args.count("controlled-log-bytes")) o.controlled_projected_log_bytes = number("controlled-log-bytes", 0);
+            } else throw std::invalid_argument("Event memory budget requires an admission or controlled online arm");
+        }
         o.controller.window_size = number("controller-window", 64);
         o.controller.persistence_windows = number("persistent-windows", 2);
         o.controller.cooldown_windows = number("cooldown-windows", 2);

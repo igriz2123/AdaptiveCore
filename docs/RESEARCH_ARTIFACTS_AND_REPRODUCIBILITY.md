@@ -114,3 +114,9 @@ The additional evidence is isolated in `build/admission_followup`. Raw results, 
 | Memory and contention | 16 | 160 | [Manifest](../configs/migration_contention_study.json) · [Report and commands](MIGRATION_MEMORY_AND_CONTENTION.md) |
 
 Each run contains the frozen `manifest.json`, exact per-job `ledger.jsonl`, build cache, `launch.json`, execution summary and `SHA256SUMS.txt`. The four-configuration test and extended-history files are separate from performance data. The new archive also preserves pre-edit copies of the shared README, compliance report and inventory. Install GNU C++ 15.2, Ninja, CMake and Python 3.11 with the MinGW runtime on PATH to reproduce the Windows configuration. Verify payload checksums before offline reanalysis. [Validation and preservation](MIGRATION_OPTIMIZATION_VALIDATION.md)
+
+## Formal and event-memory evidence
+
+The formal source and TLC configurations reside under `formal/`. [Formal results](FORMAL_VERIFICATION_RESULTS.md) give the exact command, jar digest, and search bounds. Full TLC logs, mutant counterexamples, partial search state, and receipts remain in `build/formal_memory_followup/formal_final` and `formal_reduced`. The model-checker and portable Java runtime were staged under the ignored build directory.
+
+The [event-memory manifest](../configs/event_memory_study.json), [calibration table](../configs/event_memory_calibration.txt), and [results](MEMORY_AWARE_ADMISSION_RESULTS.md) describe the additional experiments. The run tree contains preliminary receipts and failed preflights, the confirming preflight, held-out ledgers, and checked analysis outputs. Use the case-level SHA-256 inventories to verify the raw evidence before reanalysis. Frozen historical studies retain their prior protocol and denominators.
