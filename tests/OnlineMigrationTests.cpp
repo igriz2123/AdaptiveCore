@@ -832,7 +832,42 @@ void test_memory_observations() {
     CHECK(wait == split.gate + split.generation);
 }
 
+void test_failed_delete_and_late_cancel_with_retired_lease() {
+    Pause ready, draining;
+    bool first_ready = true;
+    OnlineMigrationOptions options;
+    options.compress_detached_replay = true;
+    options.on_stage = [&](MigrationState state) {
+        if (state == MigrationState::ReadyToCutover && first_ready) {
+            first_ready = false;
+            ready.stop();
+        }
+        if (state == MigrationState::DrainingOldReaders) draining.stop();
+    };
+    OnlineAdaptiveIndex index(IndexChoice::BPlusTree, options);
+    index.insert(1, "old");
+    auto old = std::make_optional(index.acquire_read());
+    CHECK(index.start_migration(IndexChoice::PGM));
+    ready.wait();
+    CHECK(!index.erase(2) && index.mutation_sequence() == 1);
+    CHECK(index.erase(1));
+    index.insert(1, "at-publication");
+    ready.resume();
+    draining.wait();
+    const auto publication = index.migration_status();
+    CHECK(publication.cutover_sequence == 3 && publication.replayed_mutations == 2);
+    CHECK(publication.physical_replay_operations == 1 && !index.cancel_migration());
+    CHECK(index.erase(1) && !index.find(1));
+    CHECK(old->find(1) == "at-publication");
+    draining.resume();
+    CHECK(!index.wait_for_migration(0ms));
+    old.reset();
+    CHECK(index.wait_for_migration(5s));
+    CHECK(index.migration_status().old_index_reclaimed && index.mutation_sequence() == 4);
+}
+
 int main() {
+    test_failed_delete_and_late_cancel_with_retired_lease();
     test_memory_observations();
     test_scheduler_controls();
     test_selective_replay();
